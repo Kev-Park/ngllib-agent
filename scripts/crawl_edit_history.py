@@ -9,7 +9,9 @@ Store layout under --out (append-only shards; safe to kill and resume):
 
     changelog/part-*.parquet   every change-log row of every crawled root, all
                                columns as returned (+ crawled_root)
-    ops/part-*.parquet         one row per operation_id: the raw
+    lineage/part-*.parquet     raw lineage graph (+ op ids) for roots whose
+                               change-log endpoint fails server-side
+    ops/part-*.parquet        one row per operation_id: the raw
                                get_operation_details JSON plus parsed columns
                                (coords in RAW 16x16x40 nm units, edges as
                                supervoxel pairs)
@@ -71,6 +73,8 @@ ROOTS_SCHEMA = pa.schema([
     ("root_id", pa.int64()), ("crawled_at", pa.string()), ("status", pa.string()),
     ("error", pa.string()), ("n_ops", pa.int64()), ("is_latest", pa.bool_()),
     ("latest_roots", pa.string()), ("root_ts", pa.string())])
+LINEAGE_SCHEMA = pa.schema([("root_id", pa.int64()), ("raw_json", pa.string()),
+                            ("op_ids", pa.string())])
 OPS_SCHEMA = pa.schema([("operation_id", pa.int64()), ("raw_json", pa.string()),
                         ("added_edges", pa.string()), ("removed_edges", pa.string()),
                         ("source_coords", pa.string()), ("sink_coords", pa.string())])
@@ -104,7 +108,7 @@ def read_col(out: str, kind: str, cols: list[str]) -> list[dict]:
 
 def next_shard_index(out: str) -> int:
     hi = -1
-    for kind in ("changelog", "ops", "roots"):
+    for kind in ("changelog", "lineage", "ops", "roots"):
         d = os.path.join(out, kind)
         if os.path.isdir(d):
             for f in os.listdir(d):
@@ -220,6 +224,8 @@ def main() -> int:
     done_ops = {int(r["operation_id"]) for r in read_col(args.out, "ops", ["operation_id"])}
     logged_ops = {int(r["operation_id"])
                   for r in read_col(args.out, "changelog", ["operation_id"])}
+    for r in read_col(args.out, "lineage", ["op_ids"]):
+        logged_ops.update(int(x) for x in json.loads(r["op_ids"]))
     backfill = sorted(logged_ops - done_ops)      # details lost to earlier failures
     todo = seed + (sorted(follow) if args.follow_latest else [])
     queue = list(dict.fromkeys(r for r in todo if r not in done_roots))
@@ -231,18 +237,40 @@ def main() -> int:
 
     t_start, n_done, n_err = time.time(), 0, 0
 
+    def lineage_fallback(r: int) -> dict:
+        # Some roots' change-log endpoint fails server-side ("fastremap.unique
+        # only supports integer types", HTTP 500; the plain change log returns
+        # 0 ops) although their lineage graph holds the full history (2026-11-28:
+        # 88-41k nodes). Keep the raw lineage graph; each node records the
+        # operation that created it, so the ops are recoverable from it, and
+        # before/after roots from its links.
+        g = with_retry(lambda: cg.get_lineage_graph(r))
+        ops = sorted({int(n["operation_id"]) for n in g.get("nodes", [])
+                      if n.get("operation_id") is not None})
+        return {"root_id": r, "raw_json": json.dumps(g, default=str),
+                "op_ids": json.dumps(ops)}
+
     def crawl_root(r: int):
         rec = {"root_id": r, "crawled_at": now_iso(), "status": "ok", "error": None,
                "n_ops": 0, "is_latest": None, "latest_roots": None, "root_ts": None}
-        rows = []
+        rows, lin = [], None
         try:
-            df = with_retry(lambda: cg.get_tabular_change_log(r))[r]
-            rec["n_ops"] = len(df)
-            for rec_row in df.to_dict(orient="records"):
-                row = {k: cell(v) for k, v in rec_row.items()}
-                row["operation_id"] = int(rec_row["operation_id"])
-                row["crawled_root"] = r
-                rows.append(row)
+            try:
+                df = with_retry(lambda: cg.get_tabular_change_log(r))[r]
+            except Exception as e:  # noqa: BLE001
+                if "fastremap" not in str(e):
+                    raise
+                lin = lineage_fallback(r)
+                rec["error"] = "changelog endpoint failed; history from lineage graph"
+                rec["n_ops"] = len(json.loads(lin["op_ids"]))
+                df = None
+            if df is not None:
+                rec["n_ops"] = len(df)
+                for rec_row in df.to_dict(orient="records"):
+                    row = {k: cell(v) for k, v in rec_row.items()}
+                    row["operation_id"] = int(rec_row["operation_id"])
+                    row["crawled_root"] = r
+                    rows.append(row)
             rec["is_latest"] = bool(with_retry(lambda: cg.is_latest_roots([r]))[0])
             if not rec["is_latest"]:
                 rec["latest_roots"] = json.dumps(
@@ -251,8 +279,8 @@ def main() -> int:
             rec["root_ts"] = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
         except Exception as e:  # noqa: BLE001 — record and keep crawling; retried on resume
             rec["status"], rec["error"] = "error", f"{type(e).__name__}: {e}"[:300]
-            rows = []     # never store a partial log for a root marked errored
-        return rec, rows
+            rows, lin = [], None   # never store partial history for an errored root
+        return rec, rows, lin
 
     def fetch_details(op_ids: list[int]) -> dict:
         try:
@@ -294,10 +322,15 @@ def main() -> int:
         while queue:
             batch, queue = queue[: args.shard_roots], queue[args.shard_roots:]
             results = list(ex.map(crawl_root, batch))
-            root_rows, log_rows, new_ops = [], [], {}
-            for rec, rows in results:
+            root_rows, log_rows, lin_rows, new_ops = [], [], [], {}
+            for rec, rows, lin in results:
                 root_rows.append(rec)
                 log_rows.extend(rows)
+                if lin is not None:
+                    lin_rows.append(lin)
+                    for op in json.loads(lin["op_ids"]):
+                        if op not in done_ops:
+                            new_ops[op] = None
                 if rec["status"] == "error":
                     n_err += 1
                 if args.follow_latest and rec["latest_roots"]:
@@ -314,6 +347,7 @@ def main() -> int:
             # Order: changelog, ops, then roots — a root is only "done" once its
             # log and (attempted) details are on disk.
             write_shard(args.out, "changelog", log_rows, shard)
+            write_shard(args.out, "lineage", lin_rows, shard, LINEAGE_SCHEMA)
             write_shard(args.out, "ops", op_rows, shard, OPS_SCHEMA)
             write_shard(args.out, "roots", root_rows, shard, ROOTS_SCHEMA)
             shard += 1
