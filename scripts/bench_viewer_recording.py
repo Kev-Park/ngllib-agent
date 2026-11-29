@@ -60,6 +60,38 @@ SCENE = {
     "showDefaultAnnotations": False,
     "layout": "xy-3d",
 }
+SEED_ROOTS = "/scratch/kp0374/flywire_edit_store/seed_roots.parquet"  # v783 roots
+
+
+def make_scene(args) -> dict:
+    """The benchmark scene: one neuron by default, or a working-proofreader-sized
+    state. The size matters because the recorder serializes the WHOLE state on
+    every input. Visible segments load full meshes; hidden ("!id") ones only sit
+    in the state, like segments a proofreader has toggled off; the local point
+    annotations with notes are serialized inline, as in a FlyWire session.
+    Deterministic, so every arm gets the identical scene."""
+    scene = json.loads(json.dumps(SCENE))
+    n_vis, n_hid = args.visible_segments, args.hidden_segments
+    if n_vis or n_hid:
+        import pandas as pd
+
+        roots = pd.read_parquet(args.roots_parquet)["root_id"].astype(str).tolist()
+        pick = np.random.default_rng(0).choice(len(roots), n_vis + n_hid, replace=False)
+        ids = [roots[i] for i in pick]
+        scene["layers"][1]["segments"] += ids[:n_vis] + ["!" + r for r in ids[n_vis:]]
+    if args.annotations:
+        rng = np.random.default_rng(1)
+        pos = np.asarray(scene["position"])
+        notes = ["merger?", "missing branch", "check soma", "split here", "glia contact", "ok"]
+        scene["layers"].append({
+            "type": "annotation", "name": "notes", "source": "local://annotations",
+            "annotations": [{
+                "type": "point", "id": f"{int(rng.integers(1 << 62)):016x}",
+                "point": (pos + rng.uniform([-8000, -8000, -150], [8000, 8000, 150])).round(1).tolist(),
+                "description": f"{notes[i % len(notes)]} #{i}",
+            } for i in range(args.annotations)],
+        })
+    return scene
 
 INSTRUMENT = """(() => {
   const B = window.__bench = {frames: [], marks: [], longtasks: [], events: []};
@@ -234,13 +266,18 @@ def run_trial(pw, arm: dict, args) -> dict:
                 http[key] = http.get(key, 0) + 1
 
         page.on("response", on_response)
+        if args.cpu_throttle > 1:
+            # Chrome's own slowdown of the renderer main thread (Lighthouse uses
+            # 4x for a mid-tier device): the recorder's cost lands there.
+            ctx.new_cdp_session(page).send(
+                "Emulation.setCPUThrottlingRate", {"rate": args.cpu_throttle})
         gl = page.evaluate(RENDERER_PROBE)  # about:blank, same GPU process
         if "SwiftShader" in gl:
             # Software rendering makes every frame-time number meaningless
             # (job 7783551 on spockmk2-22-01: ~650 ms p95 frames, all arms).
             raise SystemExit(f"CPU rendering on this node ({gl}); exclude it and resubmit")
         t0 = time.perf_counter()
-        page.goto(state_to_url(origin + "/", SCENE), timeout=120_000)
+        page.goto(state_to_url(origin + "/", args.scene), timeout=120_000)
         page.wait_for_function("() => window.viewer && window.viewer.state", timeout=120_000)
         ready = None
         try:
@@ -252,6 +289,8 @@ def run_trial(pw, arm: dict, args) -> dict:
         sess.run(args.rounds)
         bench = page.evaluate("() => window.__bench")
         storage_end = page.evaluate(STORAGE_PROBE)
+        storage_end["state_kb"] = page.evaluate(
+            "() => JSON.stringify(window.viewer.state.toJSON()).length / 1000")
         return {
             "arm": arm["name"], "renderer": gl, "ready_s": ready,
             "phases": phase_stats(bench, sess.ack_ms), "storage": storage_end,
@@ -287,6 +326,7 @@ def summarize(trials: list[dict], arms: list[str]) -> str:
             f"{statistics.median(t['storage']['bytes_utf16'] for t in ts):.0f}  "
             f"history_states med={statistics.median(t['storage']['history_states'] for t in ts):.0f}  "
             f"heap_mb med={statistics.median((t['storage']['heap_mb'] or 0) for t in ts):.0f}  "
+            f"state_kb med={statistics.median(t['storage'].get('state_kb') or 0 for t in ts):.1f}  "
             f"errors={sum(t['n_errors'] for t in ts)} quota={sum(t['quota_errors'] for t in ts)}  "
             f"gl={sorted({t['renderer'] for t in ts})}")
     return "\n".join(lines)
@@ -299,8 +339,18 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--ready-timeout", type=float, default=60.0)
     ap.add_argument("--headless-mode", choices=["new", "shell"], default="new")
+    ap.add_argument("--cpu-throttle", type=float, default=1.0,
+                    help="Chrome CPU slowdown factor for the page (4 = Lighthouse mid-tier)")
+    ap.add_argument("--visible-segments", type=int, default=0)
+    ap.add_argument("--hidden-segments", type=int, default=0)
+    ap.add_argument("--annotations", type=int, default=0)
+    ap.add_argument("--roots-parquet", default=SEED_ROOTS)
     ap.add_argument("--out", default="bench_viewer_recording.json")
     args = ap.parse_args()
+    args.scene = make_scene(args)
+    print(f"scene: {len(args.scene['layers'][1]['segments'])} segments, "
+          f"{args.annotations} annotations, {len(json.dumps(args.scene)) / 1000:.1f} kB; "
+          f"cpu_throttle={args.cpu_throttle}", flush=True)
 
     arms = []
     for spec in args.arm:
@@ -330,7 +380,9 @@ def main() -> None:
                       f"ls={res['storage']['bytes_utf16']} errors={res['n_errors']}", flush=True)
                 if t == 0:
                     print(f"  http={res['http']}\n  errors_head={res['errors_head'][:4]}", flush=True)
-                Path(args.out).write_text(json.dumps({"arms": arms, "trials": trials}, indent=1))
+                Path(args.out).write_text(json.dumps(
+                    {"arms": arms, "trials": trials,
+                     "config": {k: v for k, v in vars(args).items() if k != "scene"}}, indent=1))
     print(summarize(trials, [a["name"] for a in arms]))
 
 
