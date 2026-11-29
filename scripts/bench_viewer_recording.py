@@ -235,6 +235,10 @@ def run_trial(pw, arm: dict, args) -> dict:
 
         page.on("response", on_response)
         gl = page.evaluate(RENDERER_PROBE)  # about:blank, same GPU process
+        if "SwiftShader" in gl:
+            # Software rendering makes every frame-time number meaningless
+            # (job 7783551 on spockmk2-22-01: ~650 ms p95 frames, all arms).
+            raise SystemExit(f"CPU rendering on this node ({gl}); exclude it and resubmit")
         t0 = time.perf_counter()
         page.goto(state_to_url(origin + "/", SCENE), timeout=120_000)
         page.wait_for_function("() => window.viewer && window.viewer.state", timeout=120_000)
@@ -313,6 +317,8 @@ def main() -> None:
                 print(f"trial {t} arm {arm['name']} ...", flush=True)
                 try:
                     res = run_trial(pw, arm, args)
+                except SystemExit:
+                    raise
                 except Exception as e:
                     print(f"  FAILED: {type(e).__name__}: {e}", flush=True)
                     continue

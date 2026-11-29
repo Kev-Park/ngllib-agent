@@ -7,11 +7,14 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=64G
-#SBATCH --gres=gpu:L40S-46G:1
+#SBATCH --gres=gpu:1
+#SBATCH --exclude=spockmk2-22-01
 #SBATCH --time=02:00:00
 #SBATCH --output=slurm_outputs/ngl-rec-bench-%j.out
 
 # Recording-cost A/B of Neuroglancer builds (scripts/bench_viewer_recording.py).
+# Any GPU type works (arms are compared within one job); spockmk2-22-01 rendered
+# in SwiftShader (job 7783551), so it is excluded.
 # Written for SPOCK (spockmk2 SLURM: partition `all`, L40S/A100 GRES names),
 # used while slogin-gpu01 is down; on sarek swap in the preempt/3090 header from
 # probe_click_visibility.slurm. Builds come from a pinned fork commit each; see
