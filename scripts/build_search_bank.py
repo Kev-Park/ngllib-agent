@@ -194,6 +194,8 @@ def main() -> int:
     ap.add_argument("--eval-frac", type=float, default=0.2)
     ap.add_argument("--seed", type=int, default=20261203)
     ap.add_argument("--radius-um", type=float, default=5.0)
+    ap.add_argument("--stability-scope", choices=("unit", "all"), default="unit",
+                    help="which earlier edits break local stability (see criterion 2)")
     ap.add_argument("--cluster-um", type=float, default=1.0)
     ap.add_argument("--session-min", type=float, default=30.0)
     ap.add_argument("--size-sample", type=int, default=2000)
@@ -258,10 +260,14 @@ def main() -> int:
 
     # ---- criterion 2: local stability (grid hash over all post-T edit points) -
     r_nm = args.radius_um * 1000
+    # --stability-scope unit: only edits to the SAME unit count (what this error
+    # looks like depends on its own unit's objects; neighbouring units are shown
+    # in their own state and only selected objects are coloured). `all` counts
+    # any nearby edit (the first pilot: 88% of sites failed).
     grid = defaultdict(list)
-    for i, (p, t, s) in enumerate(zip(ops["pts"], ops["ts"], ops["site"])):
+    for i, (p, t, s, u) in enumerate(zip(ops["pts"], ops["ts"], ops["site"], ops["unit"])):
         for q in p:
-            grid[tuple((q // r_nm).astype(int))].append((i, t, s, q))
+            grid[tuple((q // r_nm).astype(int))].append((u, t, s, q))
 
     # ---- criterion 3: reversal (edge add/remove history) ---------------------
     hist = defaultdict(list)            # edge -> [(ts, kind, site)]
@@ -274,13 +280,16 @@ def main() -> int:
     for sid, g in ops.groupby("site"):
         pts = np.concatenate(list(g["pts"]))
         t_fix = int(g["ts"].min())
+        my_unit = g["unit"].iloc[0]
         unstable = False
         for q in pts:
             c = (q // r_nm).astype(int)
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     for dz in (-1, 0, 1):
-                        for (_, t, s, q2) in grid.get((c[0] + dx, c[1] + dy, c[2] + dz), ()):
+                        for (u2, t, s, q2) in grid.get((c[0] + dx, c[1] + dy, c[2] + dz), ()):
+                            if args.stability_scope == "unit" and u2 != my_unit:
+                                continue
                             if s != sid and t < t_fix and np.linalg.norm(q - q2) <= r_nm:
                                 unstable = True
                                 break
