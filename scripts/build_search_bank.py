@@ -1,0 +1,399 @@
+"""Build the v630 search-task bank from the raw edit store (stage 2 of the pipeline).
+
+Design: SEARCH_ENV_CONSIDERATIONS.md + memory of 2026-12-03 (unit flip). Edits
+made after the v630 snapshot are grouped into EDIT-CONNECTED UNITS (roots linked
+by any post-v630 edit). A unit's v630 objects and v783 objects cover the same
+supervoxels, so each unit can be shown erroneous (m630) or fixed (m783)
+independently, with no cut geometry. Units are split 80/20 train/eval,
+stratified; at train time train units are erroneous and eval units fixed, at
+eval time the reverse.
+
+Per site (same-session cluster of edits), the "evident" criteria:
+  1 present   the error exists in v630: a split's removed edges join ONE root
+              at T, a merge's added edge joins TWO roots at T (get_roots on the
+              edge supervoxels). Ops inside the uncertain v630 window whose
+              answer differs between the window ends are marked ambiguous.
+  2 stable    no other edit within --radius-um between T and the fix (what we
+              show is what the proofreader fixed).
+  3 kept      the fix was not later reversed (edges re-added / re-removed).
+  4 visible   the moved piece is big enough (L2 count) — measured on a SAMPLE
+              here (--size-sample); the threshold is chosen from it later.
+  5 located   edits grouped into one site; spread reported.
+A unit is FLIP-ELIGIBLE only if every present site in it passes 1-3 (else
+flipping it would show a visible error we do not reward); ineligible units are
+always shown fixed.
+
+    uv run --no-sync python scripts/build_search_bank.py \
+        --store /scratch/kp0374/flywire_edit_store --out /scratch/kp0374/search_bank_v630_pilot
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections import defaultdict
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+
+CG_NM = np.array([16.0, 16.0, 40.0])        # raw ChunkedGraph op coords -> nm
+MS = 10**6                                   # pandas ns -> ms
+
+
+def ids(s) -> list[int]:
+    if s is None:
+        return []
+    return [int(x) for x in str(s).strip("[]").replace(",", " ").split() if x not in ("", "None")]
+
+
+def ms(iso: str) -> int:
+    return pd.Timestamp(iso).tz_convert("UTC").value // MS if pd.Timestamp(iso).tzinfo \
+        else pd.Timestamp(iso, tz="UTC").value // MS
+
+
+def to_ms(v) -> int | None:
+    """Lineage-node timestamp (s, ms or ISO string) -> ms since epoch."""
+    if v is None:
+        return None
+    try:
+        f = float(v)
+        return int(f * 1000) if f < 1e11 else int(f)
+    except (TypeError, ValueError):
+        return ms(str(v))
+
+
+class DSU:
+    def __init__(self):
+        self.p: dict[int, int] = {}
+
+    def find(self, x: int) -> int:
+        p = self.p
+        p.setdefault(x, x)
+        while p[x] != x:
+            p[x] = p[p[x]]
+            x = p[x]
+        return x
+
+    def union(self, a: int, b: int) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.p[ra] = rb
+
+
+def load_ops(store: str, t_lo: int) -> pd.DataFrame:
+    """One row per op after t_lo: op, ts, user, before/after roots, kind."""
+    cl = ds.dataset(os.path.join(store, "changelog"), format="parquet").to_table(
+        columns=["operation_id", "timestamp", "user_id", "before_root_ids",
+                 "after_root_ids", "is_merge"]).to_pandas().drop_duplicates("operation_id")
+    cl["ts"] = pd.to_numeric(cl["timestamp"])
+    cl = cl[cl["ts"] > t_lo]
+    rows = [{"op": int(o), "ts": int(t), "user": str(u), "before": ids(b), "after": ids(a),
+             "is_merge": str(m) == "True", "src": "changelog"}
+            for o, t, u, b, a, m in zip(cl["operation_id"], cl["ts"], cl["user_id"],
+                                        cl["before_root_ids"], cl["after_root_ids"], cl["is_merge"])]
+    known = {r["op"] for r in rows}
+    # Lineage-only history (roots whose change-log endpoint 500s): node.operation_id
+    # created that node; its parents are the op's before-roots.
+    lin_dir = os.path.join(store, "lineage")
+    n_lin, n_flip = 0, 0
+    if os.path.isdir(lin_dir):
+        for rec in ds.dataset(lin_dir, format="parquet").to_table(columns=["raw_json"]).to_pylist():
+            g = json.loads(rec["raw_json"])
+            nodes = {int(n["id"]): n for n in g.get("nodes", [])}
+            tms = {nid: to_ms(n.get("timestamp")) for nid, n in nodes.items()}
+            links = [(int(l["source"]), int(l["target"])) for l in g.get("links", [])]
+            # Link direction is not documented: orient parent -> child by time.
+            fwd = [tms.get(s) is not None and tms.get(t) is not None and tms[s] <= tms[t]
+                   for s, t in links]
+            if links and np.mean(fwd) < 0.5:
+                links = [(t, s) for s, t in links]
+                n_flip += 1
+            parents = defaultdict(list)
+            for s, t in links:
+                parents[t].append(s)
+            by_op = defaultdict(list)
+            for nid, n in nodes.items():
+                if n.get("operation_id") is not None:
+                    by_op[int(n["operation_id"])].append(nid)
+            for op, after in by_op.items():
+                ts = tms.get(after[0])
+                if op in known or ts is None or ts <= t_lo:
+                    continue
+                before = sorted({p for a in after for p in parents.get(a, [])})
+                rows.append({"op": op, "ts": ts, "user": "", "before": before, "after": after,
+                             "is_merge": len(before) > 1, "src": "lineage"})
+                known.add(op)
+                n_lin += 1
+    print(f"[bank] ops after T_lo: {len(rows)} (lineage-only {n_lin}; lineage graphs re-oriented {n_flip})", flush=True)
+    return pd.DataFrame(rows)
+
+
+def load_details(store: str, op_ids: set[int]) -> dict[int, dict]:
+    out = {}
+    tab = ds.dataset(os.path.join(store, "ops"), format="parquet").to_table(
+        columns=["operation_id", "added_edges", "removed_edges", "source_coords", "sink_coords"])
+    for r in tab.to_pylist():
+        op = int(r["operation_id"])
+        if op not in op_ids:
+            continue
+        def j(k):
+            v = r[k]
+            return json.loads(v) if v and v != "null" else None
+        out[op] = {"added": j("added_edges") or [], "removed": j("removed_edges") or [],
+                   "pts": [p for k in ("source_coords", "sink_coords") for p in (j(k) or [])]}
+    return out
+
+
+def roots_at(cg, svs: np.ndarray, t_ms: int, chunk: int = 50_000) -> dict[int, int]:
+    ts = pd.Timestamp(t_ms, unit="ms", tz="UTC").to_pydatetime()
+    out = {}
+    for i in range(0, len(svs), chunk):
+        part = svs[i:i + chunk]
+        for k in range(5):
+            try:
+                r = cg.get_roots(part, timestamp=ts)
+                break
+            except Exception as e:  # noqa: BLE001 — transient server errors; back off
+                if k == 4:
+                    raise
+                print(f"[bank] get_roots retry {k}: {str(e)[:80]}", flush=True)
+                time.sleep(2 ** k)
+        out.update(zip(part.tolist(), np.asarray(r).tolist()))
+        print(f"[bank] get_roots @{ts.date()} {min(i + chunk, len(svs))}/{len(svs)}", flush=True)
+    return out
+
+
+def presence(det: dict, is_merge: bool, r2: dict[int, int]) -> bool | None:
+    """Is this op's error present given sv->root map r2? None = no edges to judge."""
+    if is_merge:
+        pairs = det["added"]
+        if not pairs:
+            return None
+        return np.mean([r2.get(int(a)) != r2.get(int(b)) for a, b in pairs]) >= 0.5
+    pairs = det["removed"]
+    if not pairs:
+        return None
+    return np.mean([r2.get(int(a)) == r2.get(int(b)) for a, b in pairs]) >= 0.5
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--store", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--t630-lo", default="2023-03-16T07:46:47Z",
+                    help="lower bound of the v630 snapshot time (newest sampled v630 root)")
+    ap.add_argument("--t630-hi", default="2023-03-31T00:11:28Z",
+                    help="upper bound (earliest edit consuming a sampled v630 root)")
+    ap.add_argument("--t630", default=None, help="exact v630 time if known (overrides bounds)")
+    ap.add_argument("--eval-frac", type=float, default=0.2)
+    ap.add_argument("--seed", type=int, default=20261203)
+    ap.add_argument("--radius-um", type=float, default=5.0)
+    ap.add_argument("--cluster-um", type=float, default=1.0)
+    ap.add_argument("--session-min", type=float, default=30.0)
+    ap.add_argument("--size-sample", type=int, default=2000)
+    ap.add_argument("--datastack", default="flywire_fafb_public")
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+
+    from caveclient import CAVEclient
+    cg = CAVEclient(args.datastack).chunkedgraph
+    t_lo = ms(args.t630 or args.t630_lo)
+    t_hi = ms(args.t630 or args.t630_hi)
+
+    ops = load_ops(args.store, t_lo)
+    det = load_details(args.store, set(ops["op"]))
+    ops = ops[ops["op"].isin(list(det))].reset_index(drop=True)
+    print(f"[bank] ops with details: {len(ops)}", flush=True)
+
+    # ---- units ---------------------------------------------------------------
+    dsu = DSU()
+    for b, a in zip(ops["before"], ops["after"]):
+        rs = list(b) + list(a)
+        for r in rs[1:]:
+            dsu.union(rs[0], r)
+    ops["unit"] = [dsu.find((list(b) + list(a))[0]) for b, a in zip(ops["before"], ops["after"])]
+    consumed = {r for b in ops["before"] for r in b}
+    created = {r for a in ops["after"] for r in a}
+
+    # ---- criterion 1: presence at v630 (both window ends) ---------------------
+    svs = np.array(sorted({int(x) for d in det.values() for e in (d["added"] + d["removed"])
+                           for x in e}), dtype=np.uint64)
+    print(f"[bank] edge supervoxels: {len(svs)}", flush=True)
+    r_lo = roots_at(cg, svs, t_lo)
+    r_hi = r_lo if t_hi == t_lo else roots_at(cg, svs, t_hi)
+    pres_lo = [presence(det[o], m, r_lo) for o, m in zip(ops["op"], ops["is_merge"])]
+    pres_hi = [presence(det[o], m, r_hi) for o, m in zip(ops["op"], ops["is_merge"])]
+    ops["present"] = [bool(a) and bool(b) for a, b in zip(pres_lo, pres_hi)]
+    ops["ambiguous"] = [(a is None) or (b is None) or (bool(a) != bool(b))
+                        for a, b in zip(pres_lo, pres_hi)]
+
+    # ---- points (nm) ---------------------------------------------------------
+    ops["pts"] = [np.asarray(det[o]["pts"], float).reshape(-1, 3) * CG_NM for o in ops["op"]]
+    ops = ops[[len(p) > 0 for p in ops["pts"]]].reset_index(drop=True)
+
+    # ---- criterion 5: same-session spatial clusters -> sites (within unit) ----
+    cl_nm, sess_ms = args.cluster_um * 1000, args.session_min * 60_000
+    site_of = {}
+    for unit, g in ops.groupby("unit"):
+        idx = list(g.index)
+        d = DSU()
+        for i in idx:
+            d.find(i)
+        for a_i, i in enumerate(idx):
+            for j in idx[a_i + 1:]:
+                if ops.at[i, "user"] != ops.at[j, "user"] or abs(ops.at[i, "ts"] - ops.at[j, "ts"]) > sess_ms:
+                    continue
+                pi, pj = ops.at[i, "pts"], ops.at[j, "pts"]
+                if np.min(np.linalg.norm(pi[:, None] - pj[None], axis=2)) <= cl_nm:
+                    d.union(i, j)
+        for i in idx:
+            site_of[i] = (unit, d.find(i))
+    ops["site"] = [hash(site_of[i]) & 0x7FFFFFFFFFFFFFFF for i in ops.index]
+
+    # ---- criterion 2: local stability (grid hash over all post-T edit points) -
+    r_nm = args.radius_um * 1000
+    grid = defaultdict(list)
+    for i, (p, t, s) in enumerate(zip(ops["pts"], ops["ts"], ops["site"])):
+        for q in p:
+            grid[tuple((q // r_nm).astype(int))].append((i, t, s, q))
+
+    # ---- criterion 3: reversal (edge add/remove history) ---------------------
+    hist = defaultdict(list)            # edge -> [(ts, kind, site)]
+    for o, t, s in zip(ops["op"], ops["ts"], ops["site"]):
+        for kind in ("added", "removed"):
+            for a, b in det[o][kind]:
+                hist[(min(int(a), int(b)), max(int(a), int(b)))].append((t, kind, s))
+
+    sites = []
+    for sid, g in ops.groupby("site"):
+        pts = np.concatenate(list(g["pts"]))
+        t_fix = int(g["ts"].min())
+        unstable = False
+        for q in pts:
+            c = (q // r_nm).astype(int)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        for (_, t, s, q2) in grid.get((c[0] + dx, c[1] + dy, c[2] + dz), ()):
+                            if s != sid and t < t_fix and np.linalg.norm(q - q2) <= r_nm:
+                                unstable = True
+                                break
+                        if unstable: break
+                    if unstable: break
+                if unstable: break
+            if unstable: break
+        reversed_ = False
+        for o, t_op in zip(g["op"], g["ts"]):
+            for kind, inv in (("added", "removed"), ("removed", "added")):
+                for a, b in det[o][kind]:
+                    for (t2, k2, s2) in hist[(min(int(a), int(b)), max(int(a), int(b)))]:
+                        if s2 != sid and t2 > t_op and k2 == inv:
+                            reversed_ = True
+        ctr = pts.mean(0)
+        present = bool(g["present"].any())
+        ambiguous = bool(g["ambiguous"].any())
+        status = ("evident" if present and not ambiguous and not unstable and not reversed_
+                  else "absent" if (not present and not ambiguous) else "neutral")
+        sites.append({
+            "site_id": int(sid), "unit_id": int(g["unit"].iloc[0]),
+            "op_ids": json.dumps([int(x) for x in g["op"]]),
+            "kind": "merge" if g["is_merge"].mean() >= 0.5 else "split",
+            "n_ops": len(g), "t_fix_ms": t_fix,
+            "points_nm": json.dumps(np.round(pts).astype(int).tolist()),
+            "cx": float(ctr[0]), "cy": float(ctr[1]), "cz": float(ctr[2]),
+            "spread_nm": float(np.max(np.linalg.norm(pts - ctr, axis=1))),
+            "present": present, "ambiguous": ambiguous, "stable": not unstable,
+            "kept": not reversed_, "status": status,
+            "before": json.dumps(sorted({r for b in g["before"] for r in b})),
+            "after": json.dumps(sorted({r for a in g["after"] for r in a})),
+            "lineage_only": bool((g["src"] == "lineage").any()),
+        })
+    sites = pd.DataFrame(sites)
+    print(f"[bank] sites: {len(sites)} status={sites['status'].value_counts().to_dict()}", flush=True)
+
+    # ---- units table, flip eligibility, stratified 80/20 split ---------------
+    units = []
+    for u, g in sites.groupby("unit_id"):
+        shown = g[g["status"] != "absent"]
+        v630 = sorted({r for b in ops.loc[ops["unit"] == u, "before"] for r in b} - created)
+        v783 = sorted({r for a in ops.loc[ops["unit"] == u, "after"] for r in a} - consumed)
+        units.append({
+            "unit_id": int(u), "n_sites": len(g), "n_evident": int((g["status"] == "evident").sum()),
+            "flip_eligible": bool(len(shown) > 0 and (shown["status"] == "evident").all()),
+            "merge_frac": float((g["kind"] == "merge").mean()),
+            "cx": float(g["cx"].mean()), "cy": float(g["cy"].mean()), "cz": float(g["cz"].mean()),
+            "v630_roots": json.dumps(v630), "v783_roots": json.dumps(v783),
+        })
+    units = pd.DataFrame(units)
+    rng = np.random.default_rng(args.seed)
+    cell = 100_000.0  # 100 um location strata
+    units["stratum"] = (pd.cut(units["n_evident"], [-1, 0, 1, 3, 10, 10**6], labels=False).astype(str)
+                        + "|" + (units["merge_frac"] >= 0.5).astype(int).astype(str)
+                        + "|" + (units["cx"] // cell).astype(int).astype(str)
+                        + "," + (units["cy"] // cell).astype(int).astype(str)
+                        + "," + (units["cz"] // cell).astype(int).astype(str))
+    units["split"] = "train"
+    for _, g in units.groupby("stratum"):
+        idx = rng.permutation(g.index.to_numpy())
+        # randomized rounding keeps the global eval fraction exact in expectation
+        k = int(np.floor(len(idx) * args.eval_frac + rng.random()))
+        units.loc[idx[:k], "split"] = "eval"
+    sites = sites.merge(units[["unit_id", "split", "flip_eligible"]], on="unit_id")
+
+    # ---- criterion 4 (sample): moved-piece size in L2 nodes -------------------
+    samp = sites[sites["status"] == "evident"].sample(
+        min(args.size_sample, int((sites["status"] == "evident").sum())), random_state=args.seed)
+    sizes = {}
+    for sid, kind, b, a in zip(samp["site_id"], samp["kind"], samp["before"], samp["after"]):
+        cand = json.loads(b) if kind == "merge" else json.loads(a)
+        try:
+            ns = [len(cg.get_leaves(int(r), stop_layer=2)) for r in cand[:4]]
+            sizes[int(sid)] = int(min(ns)) if ns else None
+        except Exception:  # noqa: BLE001 — sample statistic only
+            sizes[int(sid)] = None
+    sites["moved_l2_sample"] = sites["site_id"].map(sizes)
+
+    # ---- write + summary ------------------------------------------------------
+    pq.write_table(pa.Table.from_pandas(sites, preserve_index=False), os.path.join(args.out, "sites.parquet"))
+    pq.write_table(pa.Table.from_pandas(units, preserve_index=False), os.path.join(args.out, "units.parquet"))
+    meta = {"store": args.store, "args": vars(args), "built": pd.Timestamp.now(tz="UTC").isoformat(),
+            "coord_units": "points_nm / cx,cy,cz in nm", "snapshot_error": "m630", "snapshot_fixed": "m783"}
+    json.dump(meta, open(os.path.join(args.out, "meta.json"), "w"), indent=2)
+
+    print("\n== SUMMARY ==", flush=True)
+    print(f"units {len(units)} | flip-eligible {int(units['flip_eligible'].sum())} "
+          f"| split {units['split'].value_counts().to_dict()}", flush=True)
+    for s in ("train", "eval"):
+        u = units[units["split"] == s]; st = sites[sites["split"] == s]
+        ev = st[(st["status"] == "evident") & st["flip_eligible"]]
+        print(f"[{s}] units={len(u)} eligible={int(u['flip_eligible'].sum())} "
+              f"evident_sites_in_eligible={len(ev)} kinds={ev['kind'].value_counts().to_dict()} "
+              f"spread_nm_med={ev['spread_nm'].median():.0f}", flush=True)
+    crit = sites.assign(fail_present=~sites["present"], fail_amb=sites["ambiguous"],
+                        fail_stable=~sites["stable"], fail_kept=~sites["kept"])
+    print("criterion failure counts:", {k: int(crit[k].sum()) for k in
+                                        ("fail_present", "fail_amb", "fail_stable", "fail_kept")}, flush=True)
+    ss = sites["moved_l2_sample"].dropna()
+    if len(ss):
+        print(f"moved-piece L2 (sample n={len(ss)}): q10={ss.quantile(.1):.0f} q25={ss.quantile(.25):.0f} "
+              f"median={ss.median():.0f} q75={ss.quantile(.75):.0f}", flush=True)
+    # spatial balance: eval share of evident sites per 100 um cell
+    ev = sites[(sites["status"] == "evident") & sites["flip_eligible"]].copy()
+    ev["cell"] = list(zip((ev["cx"] // cell).astype(int), (ev["cy"] // cell).astype(int), (ev["cz"] // cell).astype(int)))
+    per = ev.groupby("cell")["split"].apply(lambda s: (s == "eval").mean())
+    big = ev.groupby("cell").size()
+    per = per[big >= 20]
+    print(f"eval share per 100um cell (cells with >=20 sites, n={len(per)}): "
+          f"mean={per.mean():.3f} sd={per.std():.3f} q05={per.quantile(.05):.3f} q95={per.quantile(.95):.3f}", flush=True)
+    print("BANK_DONE", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
