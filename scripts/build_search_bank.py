@@ -328,7 +328,11 @@ def main() -> int:
             "flip_eligible": bool(len(shown) > 0 and (shown["status"] == "evident").all()),
             "merge_frac": float((g["kind"] == "merge").mean()),
             "cx": float(g["cx"].mean()), "cy": float(g["cy"].mean()), "cz": float(g["cz"].mean()),
-            "v630_roots": json.dumps(v630), "v783_roots": json.dumps(v783),
+            # v783_roots is EXACT (the public graph ends at v783) and is the
+            # flip key: voxel -> m783 label -> unit -> show m630 or m783 label.
+            # v630_roots depends on the uncertain v630 time and is only
+            # indicative; rendering reads the real v630 objects from m630.
+            "v630_roots_approx": json.dumps(v630), "v783_roots": json.dumps(v783),
         })
     units = pd.DataFrame(units)
     rng = np.random.default_rng(args.seed)
