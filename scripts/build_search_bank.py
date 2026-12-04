@@ -88,15 +88,22 @@ class DSU:
 
 def load_ops(store: str, t_lo: int) -> pd.DataFrame:
     """One row per op after t_lo: op, ts, user, before/after roots, kind."""
+    # Change-log root lists are LINEAGE-RELATIVE: a split's after_root_ids holds
+    # only the piece on the crawled root's own lineage (verified 2026-12-04: op
+    # 2833717 lists 1 after-root, its details list 2). Union every row of the
+    # same op here; main() then takes after-roots from the op details' `roots`.
     cl = ds.dataset(os.path.join(store, "changelog"), format="parquet").to_table(
         columns=["operation_id", "timestamp", "user_id", "before_root_ids",
-                 "after_root_ids", "is_merge"]).to_pandas().drop_duplicates("operation_id")
+                 "after_root_ids", "is_merge"]).to_pandas()
     cl["ts"] = pd.to_numeric(cl["timestamp"])
     cl = cl[cl["ts"] > t_lo]
-    rows = [{"op": int(o), "ts": int(t), "user": str(u), "before": ids(b), "after": ids(a),
-             "is_merge": str(m) == "True", "src": "changelog"}
-            for o, t, u, b, a, m in zip(cl["operation_id"], cl["ts"], cl["user_id"],
-                                        cl["before_root_ids"], cl["after_root_ids"], cl["is_merge"])]
+    acc: dict[int, dict] = {}
+    for o, t, u, b, a, m in zip(cl["operation_id"], cl["ts"], cl["user_id"],
+                                cl["before_root_ids"], cl["after_root_ids"], cl["is_merge"]):
+        r = acc.setdefault(int(o), {"op": int(o), "ts": int(t), "user": str(u), "before": set(),
+                                    "after": set(), "is_merge": str(m) == "True", "src": "changelog"})
+        r["before"].update(ids(b)); r["after"].update(ids(a))
+    rows = [{**r, "before": sorted(r["before"]), "after": sorted(r["after"])} for r in acc.values()]
     known = {r["op"] for r in rows}
     # Lineage-only history (roots whose change-log endpoint 500s): node.operation_id
     # created that node; its parents are the op's before-roots.
@@ -137,7 +144,8 @@ def load_ops(store: str, t_lo: int) -> pd.DataFrame:
 def load_details(store: str, op_ids: set[int]) -> dict[int, dict]:
     out = {}
     tab = ds.dataset(os.path.join(store, "ops"), format="parquet").to_table(
-        columns=["operation_id", "added_edges", "removed_edges", "source_coords", "sink_coords"])
+        columns=["operation_id", "added_edges", "removed_edges", "source_coords", "sink_coords",
+                 "raw_json"])
     for r in tab.to_pylist():
         op = int(r["operation_id"])
         if op not in op_ids:
@@ -145,8 +153,11 @@ def load_details(store: str, op_ids: set[int]) -> dict[int, dict]:
         def j(k):
             v = r[k]
             return json.loads(v) if v and v != "null" else None
+        roots = json.loads(r["raw_json"]).get("roots") if r["raw_json"] else None
         out[op] = {"added": j("added_edges") or [], "removed": j("removed_edges") or [],
-                   "pts": [p for k in ("source_coords", "sink_coords") for p in (j(k) or [])]}
+                   "pts": [p for k in ("source_coords", "sink_coords") for p in (j(k) or [])],
+                   # all roots the op created (complete, unlike the change log)
+                   "after": [int(x) for x in roots] if roots else None}
     return out
 
 
@@ -217,6 +228,15 @@ def main() -> int:
     for s in args.store:
         det.update(load_details(s, set(ops["op"]) - set(det)))
     ops = ops[ops["op"].isin(list(det))].reset_index(drop=True)
+    n_fixed = 0
+    new_after = []
+    for o, a in zip(ops["op"], ops["after"]):
+        full = det[o]["after"]
+        if full and set(full) != set(a):
+            n_fixed += 1
+        new_after.append(sorted(set(a) | set(full or [])))
+    ops["after"] = new_after
+    print(f"[bank] after-roots completed from op details for {n_fixed} ops", flush=True)
     crawled = set()
     for s in args.store:
         crawled.update(int(x) for x in ds.dataset(os.path.join(s, "roots"), format="parquet")
