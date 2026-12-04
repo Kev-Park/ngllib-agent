@@ -11,7 +11,8 @@ crossing the subset boundary are hidden or half-shown.
 Groups = single v783 objects of giant units. Each site touching a group is
 render-checked under F = {that object}, reading the real m630 / m783 labels
 (16 nm, a slab over the site's own sections):
-  target    evident site, visible change inside the group's region, edit
+  target    evident site (stability scoped to the GROUP, not the giant
+            unit), visible change inside the group's region, edit
             points on the group                      -> rewarded
   blocking  non-absent site whose change is visible but is not a target
             (would show an unrewarded error)        -> group unusable
@@ -49,6 +50,7 @@ def main() -> int:
     ap.add_argument("--out", default=None, help="default: <bank>/giant_recovery")
     ap.add_argument("--min-unit-ops", type=int, default=1001, help="units this large are recovered")
     ap.add_argument("--half-um", type=float, default=3.0)
+    ap.add_argument("--radius-um", type=float, default=5.0, help="stability radius (as the bank)")
     ap.add_argument("--workers", type=int, default=48)
     ap.add_argument("--datastack", default="flywire_fafb_public")
     args = ap.parse_args()
@@ -97,6 +99,47 @@ def main() -> int:
             unit_of_obj[x] = int(u)
     print(f"[recover] edit supervoxels {len(svs)}; candidate groups (v783 objects) {len(unit_of_obj)}", flush=True)
 
+    # ---- evident status PER GROUP: stability scoped to the flip group --------
+    # The bank scores stability against every same-UNIT edit; inside a giant
+    # unit that is nearly every nearby edit (only ~7% of sites stayed evident).
+    # Under a partial flip what the agent sees depends on the group's own
+    # objects, so an earlier site breaks stability only if it touches the same
+    # v783 object within --radius-um.
+    r_nm = args.radius_um * 1000
+    pts_of = {int(s): np.array(json.loads(p), float) for s, p in zip(gs["site_id"], gs["points_nm"])}
+    tfix = dict(zip(gs["site_id"].astype(int), gs["t_fix_ms"].astype(int)))
+    base_ok = {int(s): bool(p) and not bool(a) and bool(k)
+               for s, p, a, k in zip(gs["site_id"], gs["present"], gs["ambiguous"], gs["kept"])}
+    by_group = defaultdict(list)
+    for s, objs in zip(gs["site_id"].astype(int), gs["v783_objs"]):
+        for x in objs:
+            by_group[x].append(s)
+    evident_g: dict[tuple[int, int], bool] = {}
+    for x, members in by_group.items():
+        cells = defaultdict(list)
+        for s in members:
+            for c in {tuple(v) for v in (pts_of[s] // r_nm).astype(int)}:
+                cells[c].append(s)
+        for s in members:
+            stable = True
+            for q in pts_of[s]:
+                c = (q // r_nm).astype(int)
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for dz in (-1, 0, 1):
+                            for s2 in cells.get((c[0] + dx, c[1] + dy, c[2] + dz), ()):
+                                if s2 != s and tfix[s2] < tfix[s] and \
+                                        np.min(np.linalg.norm(pts_of[s2] - q, axis=1)) <= r_nm:
+                                    stable = False
+                                    break
+                            if not stable: break
+                        if not stable: break
+                    if not stable: break
+                if not stable: break
+            evident_g[(s, x)] = base_ok[s] and stable
+    n_ev = sum(evident_g.values())
+    print(f"[recover] (site, group) pairs {len(evident_g)}; evident under group-scoped stability {n_ev}", flush=True)
+
     # ---- render check: one label read per site, evaluated for every group ----
     local = threading.local()
 
@@ -126,7 +169,7 @@ def main() -> int:
                     if 0 <= px < n and 0 <= py < n and 0 <= k < G.shape[2]:
                         hits.append(bool(G[max(0, px - 2):px + 3, max(0, py - 2):py + 3, k].any()))
                 on = bool(hits) and float(np.mean(hits)) >= 0.5
-                role = ("target" if r.status == "evident" and visible and on
+                role = ("target" if evident_g.get((int(r.site_id), int(x))) and visible and on
                         else "blocking" if visible else "hidden")
                 res.append({"site_id": int(r.site_id), "group": int(x), "role": role,
                             "visible": visible, "on_group": on})
