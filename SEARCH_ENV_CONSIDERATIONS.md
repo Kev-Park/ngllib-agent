@@ -194,6 +194,30 @@ necessary; these are the correctness conditions on top of it.
   and gather same-session neighbouring ops as the error cluster. Reference:
   the Pair 5 walk-through used exactly these three calls.
 
+## 2026-12-04 — SCOPE NOTE: v630 → v783 is a TOY case (USER DECISION)
+
+The current environment uses the two public precomputed snapshots as its only
+states, purely for simplicity: **v630** (Mar 2023, error state) and **v783**
+(Sep 2023, fixed state). Edits between them are grouped into edit-connected
+units, each shown either at v630 (its errors visible, all labelled) or at v783
+(every merge/split made); train/eval flips which units are erroneous
+(`scripts/build_search_bank.py`; raw store from `scripts/crawl_edit_history.py`
+at `/scratch/kp0374/flywire_edit_store`).
+
+**This lacks the majority of the data.** Of the 2.56M recorded edits
+(2019-07 → 2023-09) only ~195–231k (8–9.5%) come after v630; the other ~91% —
+the bulk of proofreading, including the early, plentiful errors — are already
+applied in v630 and never appear. The remaining errors are late-stage
+(~62% missing merges) and may be systematically subtler.
+
+**For full-fidelity, generalizable proofreading-agent training or evaluation,
+use custom precomputed volumes** built at earlier times (supervoxel chunks
+relabelled to roots@T, plus meshes for those roots), so the flip can run
+between any pair of states the store covers. The store already holds every
+edit, so this needs no re-crawl — only the volume build (region-scoped is the
+realistic first step). Results on the v630 → v783 toy case should not be
+reported as general proofreading performance.
+
 ## Open items
 
 - Lab asks: full operation-log export (avoids the ~5-day full-corpus API
