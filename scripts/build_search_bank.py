@@ -196,6 +196,75 @@ def presence(det: dict, is_merge: bool, r2: dict[int, int]) -> bool | None:
     return np.mean([r2.get(int(a)) == r2.get(int(b)) for a, b in pairs]) >= 0.5
 
 
+LEAK_TOL = 0.002   # fraction of a shown m630 object allowed outside its unit (label noise)
+
+
+def render_check(sites: pd.DataFrame, v783_sets: dict[int, set], half_um: float,
+                 workers: int) -> pd.DataFrame:
+    """Per site, read m630 + m783 labels (16 nm, one section) around the site and
+    test what flipping its unit shows:
+      on_unit  the site's edit points land on the unit's v783 objects
+      leak     share of the unit's m630 objects lying OUTSIDE the unit (must be ~0:
+               otherwise the flip shows cut geometry)
+      visible  the v630 and v783 partitions differ in the window (a real error
+               shows up: >=2 v630 pieces -> one object, or one -> >=2)
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from cloudvolume import CloudVolume
+    local = threading.local()
+
+    def vols():
+        if not hasattr(local, "v"):
+            local.v = {v: CloudVolume(f"precomputed://gs://flywire_v141_m{v}", use_https=True,
+                                      progress=False, mip=0, fill_missing=True) for v in (630, 783)}
+        return local.v
+
+    def one(r) -> dict:
+        out = {"site_id": int(r.site_id), "on_unit": False, "leak": 1.0, "visible": False,
+               "render_ok": False}
+        try:
+            pts = np.array(json.loads(r.points_nm), float)
+            z = float(np.median(pts[:, 2])); ctr = np.array([pts[:, 0].mean(), pts[:, 1].mean()])
+            half = half_um * 1000
+            lo = ((ctr - half) / 16).astype(int); n = int(2 * half / 16); zi = int(round(z / 40))
+            lab = {v: np.asarray(cv[lo[0]:lo[0] + n, lo[1]:lo[1] + n, zi:zi + 1])[..., 0, 0]
+                   for v, cv in vols().items()}
+            U = np.isin(lab[783], list(v783_sets[int(r.unit_id)]))
+            near = pts[np.abs(pts[:, 2] - z) <= 80]
+            hits = []
+            for p in near:
+                x, y = int((p[0] / 16) - lo[0]), int((p[1] / 16) - lo[1])
+                if 0 <= x < n and 0 <= y < n:
+                    hits.append(bool(U[max(0, x - 2):x + 3, max(0, y - 2):y + 3].any()))
+            out["on_unit"] = bool(hits) and float(np.mean(hits)) >= 0.5
+            L630 = set(np.unique(lab[630][U]).tolist()) - {0}
+            if L630:
+                inL = np.isin(lab[630], list(L630))
+                out["leak"] = float((inL & ~U).sum() / max(1, inL.sum()))
+            pairs = set(zip(lab[630][U].tolist(), lab[783][U].tolist()))
+            a2b, b2a = defaultdict(set), defaultdict(set)
+            for a, b in pairs:
+                a2b[a].add(b); b2a[b].add(a)
+            out["visible"] = any(len(s) > 1 for s in a2b.values()) or any(len(s) > 1 for s in b2a.values())
+            out["render_ok"] = out["on_unit"] and out["leak"] <= LEAK_TOL and out["visible"]
+        except Exception as e:  # noqa: BLE001 — unreadable window: site fails the check
+            out["error"] = str(e)[:120]
+        return out
+
+    rows = []
+    t0 = time.time()
+    with ThreadPoolExecutor(workers) as ex:
+        for i, res in enumerate(ex.map(one, list(sites.itertuples()))):
+            rows.append(res)
+            if (i + 1) % 2000 == 0:
+                print(f"[bank] render check {i + 1}/{len(sites)} ({time.time() - t0:.0f}s)", flush=True)
+    df = pd.DataFrame(rows)
+    if "error" not in df:
+        df["error"] = None
+    return df
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", action="append", required=True,
@@ -214,6 +283,9 @@ def main() -> int:
     ap.add_argument("--cluster-um", type=float, default=1.0)
     ap.add_argument("--max-unit-ops", type=int, default=1000,
                     help="units with more edits than this are never flipped")
+    ap.add_argument("--check-half-um", type=float, default=4.0,
+                    help="half-width of the render-check window around each site")
+    ap.add_argument("--check-workers", type=int, default=24)
     ap.add_argument("--session-min", type=float, default=30.0)
     ap.add_argument("--size-sample", type=int, default=2000)
     ap.add_argument("--datastack", default="flywire_fafb_public")
@@ -239,21 +311,7 @@ def main() -> int:
         new_after.append(sorted(set(a) | set(full or [])))
     ops["after"] = new_after
     print(f"[bank] after-roots completed from op details for {n_fixed} ops", flush=True)
-    crawled = set()
-    for s in args.store:
-        crawled.update(int(x) for x in ds.dataset(os.path.join(s, "roots"), format="parquet")
-                       .to_table(columns=["root_id"]).column("root_id").to_pylist())
     print(f"[bank] ops with details: {len(ops)}", flush=True)
-
-    # ---- units ---------------------------------------------------------------
-    dsu = DSU()
-    for b, a in zip(ops["before"], ops["after"]):
-        rs = list(b) + list(a)
-        for r in rs[1:]:
-            dsu.union(rs[0], r)
-    ops["unit"] = [dsu.find((list(b) + list(a))[0]) for b, a in zip(ops["before"], ops["after"])]
-    consumed = {r for b in ops["before"] for r in b}
-    created = {r for a in ops["after"] for r in a}
 
     # ---- criterion 1: presence at v630 (both window ends) ---------------------
     svs = np.array(sorted({int(x) for d in det.values() for e in (d["added"] + d["removed"])
@@ -261,13 +319,27 @@ def main() -> int:
     print(f"[bank] edge supervoxels: {len(svs)}", flush=True)
     r_lo = roots_at(cg, svs, t_lo)
     r_hi = r_lo if t_hi == t_lo else roots_at(cg, svs, t_hi)
-    # Closure: every edit supervoxel's LATEST root must be one of its unit's final
-    # (v783) roots. A latest root outside the unit means edits the store does not
-    # hold (history of objects outside the crawl seed); such units are not flipped
-    # and their foreign roots are written out for a closure crawl.
-    r_now = roots_at(cg, svs, None)
-    ops["latest_edge_roots"] = [sorted({r_now.get(int(x)) for e in det[o]["added"] + det[o]["removed"]
-                                        for x in e} - {None, 0}) for o in ops["op"]]
+    r_now = roots_at(cg, svs, None)          # latest == v783 (public graph ends there)
+
+    # ---- units: supervoxel-witnessed v630 <-> v783 object overlap -------------
+    # Each edit supervoxel links its object at v630 (both window ends) to its
+    # object now. Components of that graph are units whose two states cover the
+    # same edited supervoxels. Built from supervoxels, not from change-log root
+    # lists, which are lineage-relative and omit undo/redo edits (2026-12-04:
+    # root-list units left 34% of units with foreign latest roots).
+    dsu = DSU()
+    for sv in svs.tolist():
+        n = ("N", r_now.get(sv))
+        dsu.union(("L", r_lo.get(sv)), n)
+        dsu.union(("H", r_hi.get(sv)), n)
+    op_svs = [[int(x) for e in det[o]["added"] + det[o]["removed"] for x in e] for o in ops["op"]]
+    keep = [len(s) > 0 for s in op_svs]
+    print(f"[bank] ops without edge supervoxels (dropped): {len(keep) - sum(keep)}", flush=True)
+    ops = ops[keep].reset_index(drop=True)
+    op_svs = [s for s, k in zip(op_svs, keep) if k]
+    ops["unit"] = [hash(dsu.find(("N", r_now.get(s[0])))) & 0x7FFFFFFFFFFFFFFF for s in op_svs]
+    ops["v783_of_op"] = [sorted({r_now.get(x) for x in s} - {None, 0}) for s in op_svs]
+    ops["v630_of_op"] = [sorted({r_hi.get(x) for x in s} - {None, 0}) for s in op_svs]
     pres_lo = [presence(det[o], m, r_lo) for o, m in zip(ops["op"], ops["is_merge"])]
     pres_hi = [presence(det[o], m, r_hi) for o, m in zip(ops["op"], ops["is_merge"])]
     ops["present"] = [bool(a) and bool(b) for a, b in zip(pres_lo, pres_hi)]
@@ -376,20 +448,18 @@ def main() -> int:
     # ---- units table, flip eligibility, stratified 80/20 split ---------------
     units = []
     by_unit = {u: g for u, g in ops.groupby("unit")}
-    foreign_all: set[int] = set()
     for u, g in sites.groupby("unit_id"):
         shown = g[g["status"] != "absent"]
         uo = by_unit[u]
-        v630 = sorted({r for b in uo["before"] for r in b} - created)
-        v783 = sorted({r for a in uo["after"] for r in a} - consumed)
-        foreign = {r for lst in uo["latest_edge_roots"] for r in lst} - set(v783)
-        foreign_all |= foreign
+        v630 = sorted({r for lst in uo["v630_of_op"] for r in lst})
+        v783 = sorted({r for lst in uo["v783_of_op"] for r in lst})
         units.append({
             "unit_id": int(u), "n_sites": len(g), "n_evident": int((g["status"] == "evident").sum()),
-            "n_foreign_latest": len(foreign), "closed": not foreign, "n_ops": len(uo),
+            "n_ops": len(uo),
             # giant units (cross-neuron chains of split pieces) would flip tens
-            # of thousands of errors at once: never shown in the error state
-            "flip_eligible": bool(not foreign and len(uo) <= args.max_unit_ops and len(shown) > 0
+            # of thousands of errors at once: never shown in the error state.
+            # Final eligibility also needs every site to pass render_check().
+            "flip_eligible": bool(len(uo) <= args.max_unit_ops and len(shown) > 0
                                   and (shown["status"] == "evident").all()),
             "merge_frac": float((g["kind"] == "merge").mean()),
             "cx": float(g["cx"].mean()), "cy": float(g["cy"].mean()), "cz": float(g["cz"].mean()),
@@ -400,11 +470,23 @@ def main() -> int:
             "v630_roots_approx": json.dumps(v630), "v783_roots": json.dumps(v783),
         })
     units = pd.DataFrame(units)
-    to_crawl = sorted(foreign_all - crawled)
-    pq.write_table(pa.table({"root_id": pa.array(to_crawl, pa.int64())}),
-                   os.path.join(args.out, "foreign_roots.parquet"))
-    print(f"[bank] closure: units not closed {int((~units['closed']).sum())}/{len(units)}; "
-          f"foreign latest roots {len(foreign_all)} (not yet crawled {len(to_crawl)})", flush=True)
+
+    # ---- render check: what the flip actually shows at every candidate site --
+    cand_units = set(units.loc[units["flip_eligible"], "unit_id"])
+    v783_sets = {int(u): set(json.loads(v)) for u, v in zip(units["unit_id"], units["v783_roots"])}
+    cand_sites = sites[sites["unit_id"].isin(cand_units) & (sites["status"] == "evident")]
+    checks = render_check(cand_sites, v783_sets, args.check_half_um, args.check_workers)
+    sites = sites.merge(checks, on="site_id", how="left")
+    for col in ("on_unit", "visible", "render_ok"):      # NaN for unchecked sites
+        sites[col] = sites[col].astype("boolean")
+    bad_units = set(sites.loc[sites["unit_id"].isin(cand_units) & (sites["status"] == "evident")
+                              & ~sites["render_ok"].fillna(False).astype(bool), "unit_id"])
+    units["render_ok"] = ~units["unit_id"].isin(bad_units)
+    units["flip_eligible"] = units["flip_eligible"] & units["render_ok"]
+    c = checks
+    print(f"[bank] render check: sites {len(c)} ok {int(c['render_ok'].sum())} | on_unit {int(c['on_unit'].sum())} "
+          f"no_leak {int((c['leak'] <= LEAK_TOL).sum())} visible {int(c['visible'].sum())} | "
+          f"candidate units {len(cand_units)} -> eligible {int(units['flip_eligible'].sum())}", flush=True)
     rng = np.random.default_rng(args.seed)
     cell = 100_000.0  # 100 um location strata
     units["stratum"] = (pd.cut(units["n_evident"], [-1, 0, 1, 3, 10, 10**6], labels=False).astype(str)
