@@ -150,14 +150,15 @@ def load_details(store: str, op_ids: set[int]) -> dict[int, dict]:
     return out
 
 
-def roots_at(cg, svs: np.ndarray, t_ms: int, chunk: int = 50_000) -> dict[int, int]:
-    ts = pd.Timestamp(t_ms, unit="ms", tz="UTC").to_pydatetime()
+def roots_at(cg, svs: np.ndarray, t_ms: int | None, chunk: int = 50_000) -> dict[int, int]:
+    """sv -> root at t_ms; t_ms=None -> LATEST roots (the public graph ends at v783)."""
+    ts = None if t_ms is None else pd.Timestamp(t_ms, unit="ms", tz="UTC").to_pydatetime()
     out = {}
     for i in range(0, len(svs), chunk):
         part = svs[i:i + chunk]
         for k in range(5):
             try:
-                r = cg.get_roots(part, timestamp=ts)
+                r = cg.get_roots(part) if ts is None else cg.get_roots(part, timestamp=ts)
                 break
             except Exception as e:  # noqa: BLE001 — transient server errors; back off
                 if k == 4:
@@ -165,7 +166,9 @@ def roots_at(cg, svs: np.ndarray, t_ms: int, chunk: int = 50_000) -> dict[int, i
                 print(f"[bank] get_roots retry {k}: {str(e)[:80]}", flush=True)
                 time.sleep(2 ** k)
         out.update(zip(part.tolist(), np.asarray(r).tolist()))
-        print(f"[bank] get_roots @{ts.date()} {min(i + chunk, len(svs))}/{len(svs)}", flush=True)
+        if (i // chunk) % 10 == 0 or i + chunk >= len(svs):
+            print(f"[bank] get_roots @{'latest' if ts is None else ts.date()} "
+                  f"{min(i + chunk, len(svs))}/{len(svs)}", flush=True)
     return out
 
 
@@ -184,7 +187,8 @@ def presence(det: dict, is_merge: bool, r2: dict[int, int]) -> bool | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--store", required=True)
+    ap.add_argument("--store", action="append", required=True,
+                    help="raw edit store (repeatable: main crawl + closure crawls)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--t630-lo", default="2023-03-16T07:46:47Z",
                     help="lower bound of the v630 snapshot time (newest sampled v630 root)")
@@ -208,9 +212,15 @@ def main() -> int:
     t_lo = ms(args.t630 or args.t630_lo)
     t_hi = ms(args.t630 or args.t630_hi)
 
-    ops = load_ops(args.store, t_lo)
-    det = load_details(args.store, set(ops["op"]))
+    ops = pd.concat([load_ops(s, t_lo) for s in args.store]).drop_duplicates("op").reset_index(drop=True)
+    det = {}
+    for s in args.store:
+        det.update(load_details(s, set(ops["op"]) - set(det)))
     ops = ops[ops["op"].isin(list(det))].reset_index(drop=True)
+    crawled = set()
+    for s in args.store:
+        crawled.update(int(x) for x in ds.dataset(os.path.join(s, "roots"), format="parquet")
+                       .to_table(columns=["root_id"]).column("root_id").to_pylist())
     print(f"[bank] ops with details: {len(ops)}", flush=True)
 
     # ---- units ---------------------------------------------------------------
@@ -229,6 +239,13 @@ def main() -> int:
     print(f"[bank] edge supervoxels: {len(svs)}", flush=True)
     r_lo = roots_at(cg, svs, t_lo)
     r_hi = r_lo if t_hi == t_lo else roots_at(cg, svs, t_hi)
+    # Closure: every edit supervoxel's LATEST root must be one of its unit's final
+    # (v783) roots. A latest root outside the unit means edits the store does not
+    # hold (history of objects outside the crawl seed); such units are not flipped
+    # and their foreign roots are written out for a closure crawl.
+    r_now = roots_at(cg, svs, None)
+    ops["latest_edge_roots"] = [sorted({r_now.get(int(x)) for e in det[o]["added"] + det[o]["removed"]
+                                        for x in e} - {None, 0}) for o in ops["op"]]
     pres_lo = [presence(det[o], m, r_lo) for o, m in zip(ops["op"], ops["is_merge"])]
     pres_hi = [presence(det[o], m, r_hi) for o, m in zip(ops["op"], ops["is_merge"])]
     ops["present"] = [bool(a) and bool(b) for a, b in zip(pres_lo, pres_hi)]
@@ -328,13 +345,19 @@ def main() -> int:
 
     # ---- units table, flip eligibility, stratified 80/20 split ---------------
     units = []
+    by_unit = {u: g for u, g in ops.groupby("unit")}
+    foreign_all: set[int] = set()
     for u, g in sites.groupby("unit_id"):
         shown = g[g["status"] != "absent"]
-        v630 = sorted({r for b in ops.loc[ops["unit"] == u, "before"] for r in b} - created)
-        v783 = sorted({r for a in ops.loc[ops["unit"] == u, "after"] for r in a} - consumed)
+        uo = by_unit[u]
+        v630 = sorted({r for b in uo["before"] for r in b} - created)
+        v783 = sorted({r for a in uo["after"] for r in a} - consumed)
+        foreign = {r for lst in uo["latest_edge_roots"] for r in lst} - set(v783)
+        foreign_all |= foreign
         units.append({
             "unit_id": int(u), "n_sites": len(g), "n_evident": int((g["status"] == "evident").sum()),
-            "flip_eligible": bool(len(shown) > 0 and (shown["status"] == "evident").all()),
+            "n_foreign_latest": len(foreign), "closed": not foreign,
+            "flip_eligible": bool(not foreign and len(shown) > 0 and (shown["status"] == "evident").all()),
             "merge_frac": float((g["kind"] == "merge").mean()),
             "cx": float(g["cx"].mean()), "cy": float(g["cy"].mean()), "cz": float(g["cz"].mean()),
             # v783_roots is EXACT (the public graph ends at v783) and is the
@@ -344,6 +367,11 @@ def main() -> int:
             "v630_roots_approx": json.dumps(v630), "v783_roots": json.dumps(v783),
         })
     units = pd.DataFrame(units)
+    to_crawl = sorted(foreign_all - crawled)
+    pq.write_table(pa.table({"root_id": pa.array(to_crawl, pa.int64())}),
+                   os.path.join(args.out, "foreign_roots.parquet"))
+    print(f"[bank] closure: units not closed {int((~units['closed']).sum())}/{len(units)}; "
+          f"foreign latest roots {len(foreign_all)} (not yet crawled {len(to_crawl)})", flush=True)
     rng = np.random.default_rng(args.seed)
     cell = 100_000.0  # 100 um location strata
     units["stratum"] = (pd.cut(units["n_evident"], [-1, 0, 1, 3, 10, 10**6], labels=False).astype(str)

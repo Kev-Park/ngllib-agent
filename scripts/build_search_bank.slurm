@@ -18,5 +18,6 @@ cd /scratch/kp0374/ngllib-agent
 export PYTHONUNBUFFERED=1
 STORE=${STORE:-/scratch/kp0374/flywire_edit_store}
 OUT=${OUT:-/scratch/kp0374/search_bank_v630_pilot}
+# EXTRA="--store <closure-store> ..." adds closure-crawl stores (see foreign_roots.parquet)
 UV_CACHE_DIR=/tmp/uvcache_kp0374 TMPDIR=/tmp \
   uv run --no-sync python scripts/build_search_bank.py --store "$STORE" --out "$OUT" ${EXTRA:-}
