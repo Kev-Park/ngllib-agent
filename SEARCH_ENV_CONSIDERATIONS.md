@@ -218,6 +218,35 @@ edit, so this needs no re-crawl — only the volume build (region-scoped is the
 realistic first step). Results on the v630 → v783 toy case should not be
 reported as general proofreading performance.
 
+## 2026-12-04 — Bank construction: what the visual test caught
+
+Built by `scripts/build_search_bank.py` from the raw store; current output
+`/scratch/kp0374/search_bank_v630_sv3d` (20,032 units, 80/20 by unit; 7,118
+flip-eligible; 8,038 train / 2,039 eval evident sites in eligible units,
+~75% merges). Lessons, each found by rendering real labels:
+
+- **Change-log root lists are lineage-relative.** A split's `after_root_ids`
+  holds only the piece on the crawled root's lineage; op details `roots` has
+  all created roots (op 2833717: 1 vs 2). The raw store keeps full details
+  JSON, which is what made this recoverable.
+- **Units must be built from supervoxels, not root lists.** The tabular
+  change log omits undo/redo edits, so units built from edit root lists stay
+  fragmented (34% had latest roots outside the unit even after the fix
+  above). Units = components of the graph linking each edit supervoxel's
+  object at v630 (both window ends) to its object now.
+- **Two giant units** (~42k and ~18k edits) chain many neurons; units over
+  1,000 edits are never flipped (`--max-unit-ops`).
+- **Per-site render check on the real m630/m783 labels** gates eligibility:
+  edit points on the unit (each at its OWN section — a single median section
+  mis-tested 44% of sites), no m630 object leaking out of the unit, and a
+  visible partition change. 77% of candidate sites pass.
+- **Flip is exact at full resolution, not at coarse mips.** Independent check
+  on 150 random eligible sites: leak 0 at 16 nm (8 and 16 µm windows), but
+  10% of sites at 32 nm, because m630 and m783 were downsampled independently.
+  Renderer rule at coarse mips: show an m630 label only if it is one of the
+  unit's own v630 objects, else m783.
+- Visual check: `Seung Lab/out/2026-12-04_v630-v783-unit-flip-check-v2-random-sites.png`.
+
 ## Open items
 
 - Lab asks: full operation-log export (avoids the ~5-day full-corpus API
