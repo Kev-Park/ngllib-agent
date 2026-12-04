@@ -212,6 +212,8 @@ def main() -> int:
     ap.add_argument("--stability-scope", choices=("unit", "all"), default="unit",
                     help="which earlier edits break local stability (see criterion 2)")
     ap.add_argument("--cluster-um", type=float, default=1.0)
+    ap.add_argument("--max-unit-ops", type=int, default=1000,
+                    help="units with more edits than this are never flipped")
     ap.add_argument("--session-min", type=float, default=30.0)
     ap.add_argument("--size-sample", type=int, default=2000)
     ap.add_argument("--datastack", default="flywire_fafb_public")
@@ -278,22 +280,30 @@ def main() -> int:
 
     # ---- criterion 5: same-session spatial clusters -> sites (within unit) ----
     cl_nm, sess_ms = args.cluster_um * 1000, args.session_min * 60_000
-    site_of = {}
-    for unit, g in ops.groupby("unit"):
-        idx = list(g.index)
-        d = DSU()
-        for i in idx:
-            d.find(i)
-        for a_i, i in enumerate(idx):
-            for j in idx[a_i + 1:]:
-                if ops.at[i, "user"] != ops.at[j, "user"] or abs(ops.at[i, "ts"] - ops.at[j, "ts"]) > sess_ms:
+    # Grid hash keyed by (unit, user, cell): only ops sharing a unit and user in
+    # neighbouring cluster-radius cells are compared, so cost stays linear even
+    # for the giant units (largest ~42k ops once split after-roots are complete).
+    d = DSU()
+    cells = defaultdict(list)
+    units_col, users, tss, ptss = (ops["unit"].tolist(), ops["user"].tolist(),
+                                   ops["ts"].tolist(), ops["pts"].tolist())
+    for i in range(len(ops)):
+        d.find(i)
+        for c in {tuple(x) for x in (ptss[i] // cl_nm).astype(int)}:
+            cells[(units_col[i], users[i], c)].append(i)
+    for (u, usr, c), members in cells.items():
+        cand = set()
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    cand.update(cells.get((u, usr, (c[0] + dx, c[1] + dy, c[2] + dz)), ()))
+        for i in members:
+            for j in cand:
+                if j <= i or d.find(i) == d.find(j) or abs(tss[i] - tss[j]) > sess_ms:
                     continue
-                pi, pj = ops.at[i, "pts"], ops.at[j, "pts"]
-                if np.min(np.linalg.norm(pi[:, None] - pj[None], axis=2)) <= cl_nm:
+                if np.min(np.linalg.norm(ptss[i][:, None] - ptss[j][None], axis=2)) <= cl_nm:
                     d.union(i, j)
-        for i in idx:
-            site_of[i] = (unit, d.find(i))
-    ops["site"] = [hash(site_of[i]) & 0x7FFFFFFFFFFFFFFF for i in ops.index]
+    ops["site"] = [hash((units_col[i], d.find(i))) & 0x7FFFFFFFFFFFFFFF for i in range(len(ops))]
 
     # ---- criterion 2: local stability (grid hash over all post-T edit points) -
     r_nm = args.radius_um * 1000
@@ -376,8 +386,11 @@ def main() -> int:
         foreign_all |= foreign
         units.append({
             "unit_id": int(u), "n_sites": len(g), "n_evident": int((g["status"] == "evident").sum()),
-            "n_foreign_latest": len(foreign), "closed": not foreign,
-            "flip_eligible": bool(not foreign and len(shown) > 0 and (shown["status"] == "evident").all()),
+            "n_foreign_latest": len(foreign), "closed": not foreign, "n_ops": len(uo),
+            # giant units (cross-neuron chains of split pieces) would flip tens
+            # of thousands of errors at once: never shown in the error state
+            "flip_eligible": bool(not foreign and len(uo) <= args.max_unit_ops and len(shown) > 0
+                                  and (shown["status"] == "evident").all()),
             "merge_frac": float((g["kind"] == "merge").mean()),
             "cx": float(g["cx"].mean()), "cy": float(g["cy"].mean()), "cz": float(g["cz"].mean()),
             # v783_roots is EXACT (the public graph ends at v783) and is the
