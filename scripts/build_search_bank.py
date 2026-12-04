@@ -225,18 +225,23 @@ def render_check(sites: pd.DataFrame, v783_sets: dict[int, set], half_um: float,
                "render_ok": False}
         try:
             pts = np.array(json.loads(r.points_nm), float)
-            z = float(np.median(pts[:, 2])); ctr = np.array([pts[:, 0].mean(), pts[:, 1].mean()])
+            ctr = np.array([pts[:, 0].mean(), pts[:, 1].mean()])
             half = half_um * 1000
-            lo = ((ctr - half) / 16).astype(int); n = int(2 * half / 16); zi = int(round(z / 40))
-            lab = {v: np.asarray(cv[lo[0]:lo[0] + n, lo[1]:lo[1] + n, zi:zi + 1])[..., 0, 0]
+            lo = ((ctr - half) / 16).astype(int); n = int(2 * half / 16)
+            # 3D slab over the points' own sections (<= 8): every point is tested
+            # at ITS z. A single median section mis-tested 44% of sites (points
+            # 1-2 sections off land beside thin neurites), and chunks are 64
+            # sections deep, so the slab costs no extra download.
+            zs = np.round(pts[:, 2] / 40).astype(int)
+            z0 = int(np.median(zs)); z_lo = max(int(zs.min()), z0 - 4); z_hi = min(int(zs.max()), z0 + 3)
+            lab = {v: np.asarray(cv[lo[0]:lo[0] + n, lo[1]:lo[1] + n, z_lo:z_hi + 1])[..., 0]
                    for v, cv in vols().items()}
             U = np.isin(lab[783], list(v783_sets[int(r.unit_id)]))
-            near = pts[np.abs(pts[:, 2] - z) <= 80]
             hits = []
-            for p in near:
-                x, y = int((p[0] / 16) - lo[0]), int((p[1] / 16) - lo[1])
-                if 0 <= x < n and 0 <= y < n:
-                    hits.append(bool(U[max(0, x - 2):x + 3, max(0, y - 2):y + 3].any()))
+            for p, zp in zip(pts, zs):
+                x, y, k = int((p[0] / 16) - lo[0]), int((p[1] / 16) - lo[1]), int(zp - z_lo)
+                if 0 <= x < n and 0 <= y < n and 0 <= k < U.shape[2]:
+                    hits.append(bool(U[max(0, x - 2):x + 3, max(0, y - 2):y + 3, k].any()))
             out["on_unit"] = bool(hits) and float(np.mean(hits)) >= 0.5
             L630 = set(np.unique(lab[630][U]).tolist()) - {0}
             if L630:
