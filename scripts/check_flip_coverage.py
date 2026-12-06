@@ -64,7 +64,8 @@ def main() -> int:
     print(f"[cov] recorded site points {len(pts_all)} (target {int(is_target.sum())})", flush=True)
 
     # ---------------- (2) eval bias ----------------
-    present = sites[sites["status"] != "absent"].merge(units[["unit_id", "n_ops"]], on="unit_id", how="left")
+    present = sites[sites["status"] != "absent"].merge(
+        units[["unit_id", "n_ops"]].rename(columns={"n_ops": "unit_ops"}), on="unit_id", how="left")
     ev = present[present["site_id"].isin(tgt_ids) & (present["split"] == "eval")]
     def density(df):
         c = np.array([[r.cx, r.cy, r.cz] for r in df.itertuples()])
@@ -74,7 +75,7 @@ def main() -> int:
     for name, df in (("all_present_v630", samp), ("eval_targets", ev)):
         d = density(df.sample(min(2000, len(df)), random_state=args.seed))
         print(f"BIAS {name:18s} n={len(df):6d} merge={float((df['kind'] == 'merge').mean()):.2f} "
-              f"unit_ops_median={float(df['n_ops'].median()):.0f} unit_ops_p90={float(df['n_ops'].quantile(.9)):.0f} "
+              f"unit_ops_median={float(df["unit_ops"].median()):.0f} unit_ops_p90={float(df["unit_ops"].quantile(.9)):.0f} "
               f"site_pts_within_10um_median={float(np.median(d)):.0f} p90={float(np.quantile(d, .9)):.0f}", flush=True)
 
     # ---------------- (1) unexplained changes ----------------
