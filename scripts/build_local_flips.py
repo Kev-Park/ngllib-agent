@@ -148,9 +148,22 @@ def main() -> int:
         if (i + 1) % 25 == 0:
             print(f"[local] objects {i + 1}/{len(touched)}", flush=True)
     atom_size = Counter((sv_old[v], x) for x, svs in obj_svs.items() for v in svs)
+    # Level-2 nodes each atom WINS (majority of the node's supervoxels). Meshes
+    # exist only per level-2 node, so an atom that wins none cannot be drawn
+    # differently in 3D: its 2D change would have no 3D counterpart, and a
+    # detached piece would fall back to its whole v630 object's mesh. Such
+    # sites are skipped (pilot 2026-12-06: 19/100, atoms of median 2 svs).
+    atom_l2 = Counter()
+    for x, svs in obj_svs.items():
+        per_l2 = defaultdict(Counter)
+        for v in svs:
+            per_l2[sv_l2[v]][sv_old[v]] += 1
+        for c in per_l2.values():
+            atom_l2[(c.most_common(1)[0][0], x)] += 1
 
     # ---- rules, atom-disjoint selection
     used, rules, rows = set(), {}, []
+    n_sub_l2 = 0
     for s, k in proto:
         if len(rows) >= args.n:
             break
@@ -174,6 +187,10 @@ def main() -> int:
             atoms, rule = {a1, a2}, {small: big[1]}            # reattach to the larger side
         if atoms & used:
             continue
+        (sm_atom,) = rule.keys()
+        if atom_l2[sm_atom] == 0:
+            n_sub_l2 += 1
+            continue
         used |= atoms
         rules.update(rule)
         (sm, out_label), = rule.items()
@@ -182,6 +199,7 @@ def main() -> int:
                      "drawn_as": int(out_label), "atom_svs": int(atom_size[sm]),
                      "other_svs": int(atom_size[next(iter(atoms - {sm}))]),
                      "points_nm": s.points_nm, "split": s.split})
+    print(f"[local] skipped {n_sub_l2} sites whose moved atom wins no level-2 node", flush=True)
     print(f"[local] selected {len(rows)} sites ({Counter(r['kind'] for r in rows)}), "
           f"dense {sum(r['unit_ops'] >= args.dense_ops for r in rows)}", flush=True)
 
