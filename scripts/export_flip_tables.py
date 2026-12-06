@@ -48,6 +48,40 @@ def roots(cg, svs: np.ndarray, ts) -> dict[int, int]:
     return out
 
 
+def cut_parts(cg, old_roots: list[int], flip: set[int]) -> dict[str, np.ndarray]:
+    """For old segments a partial flip may cut: the level-2 nodes inside the
+    flipped region (most of a node's supervoxels now belong to a flipped
+    segment), in the CSR arrays ngllib's em.load_flip_parts reads. Segments
+    wholly inside are not cut (their whole mesh is right) and are left out."""
+    roots_out, offsets, l2_out = [], [0], []
+    for i, a in enumerate(old_roots):
+        try:
+            svs = np.asarray(cg.get_leaves(int(a)), dtype=np.uint64)
+            born = pd.Timestamp(cg.get_root_timestamps([int(a)])[0]) + pd.Timedelta(seconds=1)
+        except Exception as e:  # noqa: BLE001 — unreadable root: leave it whole
+            print(f"[flip] cut_parts: skip {a}: {str(e)[:80]}", flush=True)
+            continue
+        now = roots(cg, svs, None)
+        l2 = {}
+        for j in range(0, len(svs), 50_000):
+            part = svs[j:j + 50_000]
+            l2.update(zip(part.tolist(), np.asarray(cg.get_roots(part, stop_layer=2,
+                                                                 timestamp=born.to_pydatetime())).tolist()))
+        votes: dict[int, list[int]] = {}
+        for sv in svs.tolist():
+            v = votes.setdefault(l2[sv], [0, 0])
+            v[now[sv] in flip] += 1
+        inside = sorted(n for n, (no, yes) in votes.items() if yes > no)
+        if 0 < len(inside) < len(votes):
+            roots_out.append(int(a)); l2_out += inside; offsets.append(len(l2_out))
+        if (i + 1) % 200 == 0:
+            print(f"[flip] cut_parts {i + 1}/{len(old_roots)} ({len(roots_out)} cut)", flush=True)
+    if not roots_out:
+        return {}
+    return {"cut_roots": np.array(roots_out, np.uint64), "cut_offsets": np.array(offsets, np.int64),
+            "cut_l2": np.array(l2_out, np.uint64)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bank", required=True)
@@ -96,11 +130,19 @@ def main() -> int:
     for s in ("train", "eval"):
         allow = {r for sv in svs.tolist() if r_now.get(sv) in flip[s]
                  for r in (r_lo.get(sv), r_hi.get(sv)) if r}
+        extra = {}
+        if groups is not None:
+            gset = {int(x) for x in groups.loc[groups["split"] == s, "group"]}
+            touched = {r for sv in svs.tolist() if r_now.get(sv) in gset
+                       for r in (r_lo.get(sv), r_hi.get(sv)) if r}
+            extra = cut_parts(cg, sorted(touched), flip[s])
         path = os.path.join(out, f"{s}.npz")
-        np.savez(path, flip=np.array(sorted(flip[s]), np.uint64), allow=np.array(sorted(allow), np.uint64))
+        np.savez(path, flip=np.array(sorted(flip[s]), np.uint64), allow=np.array(sorted(allow), np.uint64),
+                 **extra)
         n_groups = 0 if groups is None else int((groups["split"] == s).sum())
+        n_cut = len(extra.get("cut_roots", []))
         print(f"[flip] {s}: flip {len(flip[s])} segments ({n_units[s]} units + {n_groups} "
-              f"giant-unit groups), allow {len(allow)} -> {path}", flush=True)
+              f"giant-unit groups), allow {len(allow)}, cut old segments {n_cut} -> {path}", flush=True)
     json.dump({"bank": args.bank, "recovery": args.recovery, "t_lo": T_LO, "t_hi": T_HI,
                "built": pd.Timestamp.now(tz="UTC").isoformat()},
               open(os.path.join(out, "meta.json"), "w"), indent=2)
