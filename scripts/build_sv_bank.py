@@ -291,7 +291,10 @@ def tables(args):
     atoms = pq.read_table(os.path.join(args.out, "sv_atoms.parquet")).to_pandas().set_index("site_id")["svs"]
     if args.accept:
         acc = set()
-        for f in args.accept:
+        import glob
+        files = sorted({f for a in args.accept for f in (glob.glob(a) or [a])})
+        print(f"[sv] verdicts from {len(files)} files", flush=True)
+        for f in files:
             v = pd.read_parquet(f)
             acc |= set(v.loc[verdict(v, args.near_nm, args.min_own_px), "site_id"])
     for phase in ("train", "eval"):
@@ -328,7 +331,7 @@ def main():
     ap.add_argument("--store", action="append", default=[])
     ap.add_argument("--out", required=True)
     ap.add_argument("--tables", action="store_true", help="write flip tables from an existing build")
-    ap.add_argument("--accept", action="append", default=[], help="verdict parquets (site_id, passes) for --tables")
+    ap.add_argument("--accept", action="append", default=[], help="verdict parquets or globs (site_id, passes / gate-cols columns) for --tables")
     ap.add_argument("--suffix", default="", help="table name suffix, e.g. _gated")
     ap.add_argument("--near-nm", type=float, help="--accept: also untargeted sites with own pixels this close")
     ap.add_argument("--min-own-px", type=int, help="--accept: visibility floor (own_px_max), e.g. 196")
