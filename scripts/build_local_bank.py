@@ -199,7 +199,12 @@ def main() -> int:
     print("[lbank] outcome:", df["status"].value_counts().to_dict(), flush=True)
     print("[lbank] skip reasons:", df.loc[df["status"] == "skip", "reason"].str.slice(0, 30).value_counts().head(8).to_dict(),
           flush=True)
-    ok = df[df["status"] == "ok"].copy()
+    # Build the usable table from the ok rows ALONE: mixing in skip rows (no
+    # ids) makes pandas store the id columns as float64, which silently rounds
+    # 18-digit segment ids (2026-12-06 smoke: corrupted mesh labels).
+    ok = pd.DataFrame([r for r in rows if r["status"] == "ok"])
+    for col in ("site_id", "atom_old", "atom_new", "drawn_as", "base_obj", "neuron"):
+        ok[col] = ok[col].astype("int64")
     ok["in_train"] = False
     ok["in_eval"] = False
 
