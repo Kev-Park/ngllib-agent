@@ -123,11 +123,14 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="first N candidates (smoke)")
     ap.add_argument("--max-small-svs", type=int, default=200_000)
     ap.add_argument("--datastack", default="flywire_fafb_public")
+    ap.add_argument("--t630", default=None,
+                    help="exact v630 time (materialization metadata: 2023-03-21T08:10:01.194185Z); "
+                         "default = the old sampled bracket T_LO..T_HI")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     from caveclient import CAVEclient
     cg = CAVEclient(args.datastack).chunkedgraph
-    t_lo, t_hi = pd.Timestamp(T_LO).to_pydatetime(), pd.Timestamp(T_HI).to_pydatetime()
+    t_lo, t_hi = (pd.Timestamp(args.t630 or T_LO).to_pydatetime(), pd.Timestamp(args.t630 or T_HI).to_pydatetime())
 
     sites = pd.read_parquet(os.path.join(args.bank, "sites.parquet"))
     units = pd.read_parquet(os.path.join(args.bank, "units.parquet"))[["unit_id", "n_ops"]].rename(

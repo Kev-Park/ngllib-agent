@@ -33,7 +33,7 @@ task:
 
 search:
   sites: /scratch/kp0374/search_bank_v630_sv3d/local_bank/local_sites.parquet
-  gate: /scratch/kp0374/search_bank_v630_sv3d/local_bank/gate_train.parquet
+  gate: /scratch/kp0374/search_bank_v630_sv3d/local_bank/final_train.parquet
   phase: train
   spawn:
     near_scale_um: 10.0

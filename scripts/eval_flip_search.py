@@ -57,7 +57,7 @@ def eval_overrides(cfg, gate_eval):
     """Point the config at the EVAL-phase world (table, meshes, targets)."""
     bank = os.path.dirname(cfg["search"]["sites"])
     cfg["search"]["phase"] = "eval"
-    cfg["search"]["gate"] = gate_eval or os.path.join(bank, "gate_eval.parquet")
+    cfg["search"]["gate"] = gate_eval or os.path.join(bank, "final_eval.parquet")
     cfg["env"]["flip"]["table"] = os.path.join(bank, "eval_gated.npz")
     cfg["env"]["flip"]["mesh_dir"] = os.path.join(bank, "meshes_eval_gated")
     return cfg
