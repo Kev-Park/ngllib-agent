@@ -80,7 +80,7 @@ def test_near_spawns_respect_distance_band_and_eps():
         d.append(info["nearest_target_um"])
         assert st["segments"] == [] and info["spawn"] == "near"
     d = np.asarray(d)
-    assert d.min() >= 3.0 and d.max() <= 60.0 + 1e-6
+    assert d.min() >= 4.0 and d.max() <= 60.0 + 1e-6
     assert np.mean(d < 15) > np.mean(d > 30)        # density falls with distance
 
 

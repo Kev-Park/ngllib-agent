@@ -142,7 +142,9 @@ class FlipSearchProvider:
                 skeleton parquet), i.e. uniform over neuron arbors.
     uniform_frac may anneal start -> end over `anneal_steps` global steps
     (progress file, as FlywireSkeletonProvider's curriculum). Spawns within
-    eps of any target are rejected. No segment starts selected (2D show-all).
+    eps of any target are rejected; near spawns closer than min_um to ANY
+    target point (not just the anchor's centre) are redrawn, so min_um is the
+    real starting distance. No segment starts selected (2D show-all).
     """
 
     def __init__(self, sites, index: TargetIndex, skeleton_provider=None, *, near_scale_um=10.0,
@@ -176,7 +178,7 @@ class FlipSearchProvider:
             d = float(np.clip(rng.exponential(self.near_scale), self.min_d, self.max_d))
             v = rng.normal(size=3); v /= np.linalg.norm(v)
             p = self.ctr[i] + d * v
-            if self.index.nearest(p)[0] > self.eps:
+            if self.index.nearest(p)[0] >= max(self.min_d, self.eps):
                 return p, {"spawn": "near", "anchor_site": int(self.sites["site_id"].iloc[i]), "anchor_um": d / 1000}
         return p, {"spawn": "near", "anchor_site": int(self.sites["site_id"].iloc[i]), "anchor_um": d / 1000}
 
