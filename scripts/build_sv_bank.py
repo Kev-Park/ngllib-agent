@@ -266,6 +266,23 @@ def overlap_free(g, atoms):
     return sid[keep_rank].tolist(), sv[m], newv, outv
 
 
+def verdict(v: pd.DataFrame, near_nm=None, min_own_px=None) -> pd.Series:
+    """Accepted sites of a verdict parquet: its `passes`, or -- with the
+    visibility columns (measure_flip_visibility.py --gate-cols) -- the local
+    bank's finalize rule: gate-clean & (targeted or own pixels <= near_nm from
+    an edit point) & own_px_max >= min_own_px."""
+    if near_nm is None and min_own_px is None:
+        return v["passes"].astype(bool)
+    ok = (v["explained"].fillna(1.0) >= 1.0) & v["error"].isna()
+    hit = v["targeted"].astype(bool)
+    if near_nm is not None:
+        hit = hit | (v["own_dist_nm"] <= near_nm)
+    ok = ok & hit
+    if min_own_px is not None:
+        ok = ok & (v["own_px_max"].fillna(0) >= min_own_px)
+    return ok
+
+
 def tables(args):
     """<phase>.npz (mesh specs) + <phase>_sv/{ids,new,out}.npy (rules) per phase.
     One rule per supervoxel: sites in time order; a site whose atom shares a
@@ -276,7 +293,7 @@ def tables(args):
         acc = set()
         for f in args.accept:
             v = pd.read_parquet(f)
-            acc |= set(v.loc[v["passes"].astype(bool), "site_id"])
+            acc |= set(v.loc[verdict(v, args.near_nm, args.min_own_px), "site_id"])
     for phase in ("train", "eval"):
         g = sites[sites["split"] == phase].sort_values("t_ms")
         if args.accept:
@@ -308,6 +325,8 @@ def main():
     ap.add_argument("--tables", action="store_true", help="write flip tables from an existing build")
     ap.add_argument("--accept", action="append", default=[], help="verdict parquets (site_id, passes) for --tables")
     ap.add_argument("--suffix", default="", help="table name suffix, e.g. _gated")
+    ap.add_argument("--near-nm", type=float, help="--accept: also untargeted sites with own pixels this close")
+    ap.add_argument("--min-own-px", type=int, help="--accept: visibility floor (own_px_max), e.g. 196")
     ap.add_argument("--sample", type=int, default=0, help="random N candidate ops (pilot)")
     ap.add_argument("--shard", help="k/n: every n-th candidate op from k, into <out>/shard_<k>/")
     ap.add_argument("--merge", action="store_true", help="concatenate <out>/shard_*/ into <out>/")
