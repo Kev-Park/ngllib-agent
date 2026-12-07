@@ -90,7 +90,11 @@ def build(args):
     cand = ops[~ops["op"].isin(rev)]
     if args.sample:
         cand = cand.sample(n=min(args.sample, len(cand)), random_state=args.seed)
-    cand = cand.reset_index(drop=True)
+    cand = cand.sort_values("op").reset_index(drop=True)
+    if args.shard:
+        k, n = (int(x) for x in args.shard.split("/"))
+        cand = cand.iloc[k::n].reset_index(drop=True)
+        args.out = os.path.join(args.out, f"shard_{k:03d}")
     l2_cache: dict[int, int] = {}
     lock = threading.Lock()
 
@@ -203,6 +207,44 @@ def build(args):
     print(f"SV_BANK_DONE ({time.time() - t0:.0f}s)", flush=True)
 
 
+def merge(args):
+    """Concatenate shard_*/ builds into <out>/ (sites, atoms, skips)."""
+    import glob
+    shards = sorted(glob.glob(os.path.join(args.out, "shard_*")))
+    for name in ("sv_sites", "sv_atoms", "sv_skips"):
+        parts = [pq.read_table(os.path.join(d, f"{name}.parquet")) for d in shards
+                 if os.path.exists(os.path.join(d, f"{name}.parquet"))]
+        pq.write_table(pa.concat_tables(parts, promote_options="default"), os.path.join(args.out, f"{name}.parquet"))
+    n = pq.read_metadata(os.path.join(args.out, "sv_sites.parquet")).num_rows
+    print(f"[sv] merged {len(shards)} shards: {n} sites", flush=True)
+
+
+def overlap_free(g, atoms):
+    """Sites of g (time order) whose atoms share no supervoxel with an EARLIER
+    site, and their rules. Vectorised (10^8-10^9 supervoxels): a site that
+    overlaps an earlier site is dropped even if that one was dropped too --
+    conservative, one rule per supervoxel either way."""
+    sid = g["site_id"].to_numpy()
+    parts = [np.asarray(atoms[s], np.uint64) for s in sid]
+    sizes = np.array([len(p) for p in parts], np.int64)
+    if not len(parts):
+        z = np.zeros(0, np.uint64)
+        return [], z, z, z
+    sv = np.concatenate(parts)
+    rank = np.repeat(np.arange(len(sid)), sizes)
+    order = np.lexsort((rank, sv))
+    sv_s, rank_s = sv[order], rank[order]
+    later = np.zeros(len(sv_s), bool)
+    later[1:] = sv_s[1:] == sv_s[:-1]          # same sv, later-ranked site
+    bad = np.zeros(len(sid), bool)
+    bad[np.unique(rank_s[later])] = True
+    keep_rank = np.flatnonzero(~bad)
+    m = ~bad[rank]
+    newv = np.repeat(g["atom_new"].to_numpy().astype(np.uint64), sizes)[m]
+    outv = np.repeat(g["drawn_as"].to_numpy().astype(np.uint64), sizes)[m]
+    return sid[keep_rank].tolist(), sv[m], newv, outv
+
+
 def tables(args):
     """<phase>.npz (mesh specs) + <phase>_sv/{ids,new,out}.npy (rules) per phase.
     One rule per supervoxel: sites in time order; a site whose atom shares a
@@ -218,30 +260,22 @@ def tables(args):
         g = sites[sites["split"] == phase].sort_values("t_ms")
         if args.accept:
             g = g[g["site_id"].isin(acc)]
-        taken, keep, ids, new, out = set(), [], [], [], []
-        for r in g.itertuples():
-            a = np.asarray(atoms[r.site_id], np.uint64)
-            if taken.intersection(a.tolist()):
-                continue
-            taken.update(a.tolist()); keep.append(r.site_id)
-            ids.append(a); new.append(np.full(len(a), r.atom_new, np.uint64))
-            out.append(np.full(len(a), r.drawn_as, np.uint64))
-        sites[f"in_{phase}"] = sites.get(f"in_{phase}", False)
-        sites.loc[sites["site_id"].isin(keep), f"in_{phase}"] = True
+        keep, ids, new, out = overlap_free(g, atoms)
+        # in_<phase> = exactly the drawn sites of the LATEST table (targets must
+        # equal what is drawn); the pre-acceptance set is kept as cand_<phase>.
+        if args.accept and f"in_{phase}" in sites and f"cand_{phase}" not in sites:
+            sites[f"cand_{phase}"] = sites[f"in_{phase}"]
+        sites[f"in_{phase}"] = sites["site_id"].isin(keep)
         tag = f"{phase}{args.suffix}"
         path = os.path.join(args.out, f"{tag}.npz")
         np.savez(path, **mesh_spec_arrays(g[g["site_id"].isin(keep)]))
         d = os.path.splitext(path)[0] + "_sv"
         os.makedirs(d, exist_ok=True)
-        ids = np.concatenate(ids) if ids else np.zeros(0, np.uint64)
         order = np.argsort(ids, kind="stable")
-        for k, v in (("ids", ids), ("new", np.concatenate(new) if new else ids),
-                     ("out", np.concatenate(out) if out else ids)):
+        for k, v in (("ids", ids), ("new", new), ("out", out)):
             np.save(os.path.join(d, f"{k}.npy"), np.asarray(v, np.uint64)[order])
         print(f"[sv] {tag}: {len(keep)}/{len(g)} sites (overlap dropped {len(g) - len(keep)}); "
               f"{len(ids)} supervoxel rules ({ids.nbytes * 3 / 2**20:.0f} MB mmap)", flush=True)
-    for phase in ("train", "eval"):
-        sites[f"in_{phase}"] = sites[f"in_{phase}"].fillna(False).astype(bool)
     sites.to_parquet(os.path.join(args.out, "sv_sites.parquet"), index=False)
     print("SV_TABLES_DONE", flush=True)
 
@@ -254,13 +288,17 @@ def main():
     ap.add_argument("--accept", action="append", default=[], help="verdict parquets (site_id, passes) for --tables")
     ap.add_argument("--suffix", default="", help="table name suffix, e.g. _gated")
     ap.add_argument("--sample", type=int, default=0, help="random N candidate ops (pilot)")
+    ap.add_argument("--shard", help="k/n: every n-th candidate op from k, into <out>/shard_<k>/")
+    ap.add_argument("--merge", action="store_true", help="concatenate <out>/shard_*/ into <out>/")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--eval-frac", type=float, default=0.2)
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--max-small-svs", type=int, default=200_000)
     ap.add_argument("--datastack", default="flywire_fafb_public")
     args = ap.parse_args()
-    if args.tables:
+    if args.merge:
+        merge(args)
+    elif args.tables:
         tables(args)
     else:
         if not args.store:
