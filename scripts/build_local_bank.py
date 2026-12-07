@@ -75,20 +75,13 @@ def split_of(neuron: int, eval_frac: float) -> str:
     return "eval" if h < eval_frac else "train"
 
 
-def write_phase_table(g, path):
-    """Write a phase's flip table from its site rows (one rule per atom; first
-    site wins). Returns the kept site ids. Rules: compose_pairs (old, new) ->
-    drawn label. Mesh specs per changed drawn label: static base +/- the atoms'
-    level-2 nodes (merge: x loses the atom, m is the atom alone; split: b gains
-    it, w loses it)."""
-    rules, seen, keep = {}, set(), []
-    for r in g.itertuples():
-        key = (r.atom_old, r.atom_new)
-        if key in seen:
-            continue
-        seen.add(key); rules[key] = r.drawn_as; keep.append(r.site_id)
+def mesh_spec_arrays(g) -> dict:
+    """Mesh specs per drawn label whose geometry a set of local flips changes:
+    static base (0 = none) +/- the atoms' level-2 nodes (merge: x = base_obj
+    loses the atom, the detached piece m = drawn_as is the atom alone; split:
+    b = drawn_as gains it, w = base_obj loses it). CSR arrays for the npz."""
     add, sub, base = defaultdict(set), defaultdict(set), {}
-    for r in g[g["site_id"].isin(keep)].itertuples():
+    for r in g.itertuples():
         nodes = set(json.loads(r.atom_l2))
         if r.kind == "merge":
             base.setdefault(r.base_obj, r.base_obj); sub[r.base_obj] |= nodes
@@ -104,12 +97,27 @@ def write_phase_table(g, path):
             flat += sorted(d.get(lab, ())); off.append(len(flat))
         return np.array(off, np.int64), np.array(flat, np.uint64)
     a_off, a_l2 = csr(add); s_off, s_l2 = csr(sub)
+    return dict(mesh_label=np.array(labels, np.uint64), mesh_base=np.array([base[l] for l in labels], np.uint64),
+                add_offsets=a_off, add_l2=a_l2, sub_offsets=s_off, sub_l2=s_l2)
+
+
+def write_phase_table(g, path):
+    """Write a phase's flip table from its site rows (one rule per atom; first
+    site wins). Returns the kept site ids. Rules: compose_pairs (old, new) ->
+    drawn label. Mesh specs per changed drawn label: static base +/- the atoms'
+    level-2 nodes (merge: x loses the atom, m is the atom alone; split: b gains
+    it, w loses it)."""
+    rules, seen, keep = {}, set(), []
+    for r in g.itertuples():
+        key = (r.atom_old, r.atom_new)
+        if key in seen:
+            continue
+        seen.add(key); rules[key] = r.drawn_as; keep.append(r.site_id)
     pairs = sorted(rules.items())
     np.savez(path, pair_old=np.array([k[0] for k, _ in pairs], np.uint64),
              pair_new=np.array([k[1] for k, _ in pairs], np.uint64),
              pair_out=np.array([v for _, v in pairs], np.uint64),
-             mesh_label=np.array(labels, np.uint64), mesh_base=np.array([base[l] for l in labels], np.uint64),
-             add_offsets=a_off, add_l2=a_l2, sub_offsets=s_off, sub_l2=s_l2)
+             **mesh_spec_arrays(g[g["site_id"].isin(keep)]))
     return keep
 
 
