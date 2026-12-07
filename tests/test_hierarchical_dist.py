@@ -22,9 +22,10 @@ def test_for_nvec_validates():
     with pytest.raises(ValueError):
         HierarchicalMultiCategorical.for_nvec([2, 1024, 9, 9, 9])  # legacy 5-dim
     with pytest.raises(ValueError):
-        HierarchicalMultiCategorical.for_nvec([6, 1024, 9, 9, 9, 9])  # verbs must be 3, 4 or 5
+        HierarchicalMultiCategorical.for_nvec([7, 1024, 9, 9, 9, 9])  # verbs must be 3-6
     HierarchicalMultiCategorical.for_nvec([4, 1024, 9, 9, 9, 9])      # double_click verb: valid
     HierarchicalMultiCategorical.for_nvec([5, 1024, 9, 9, 9, 9])      # xs_zoom verb: valid
+    HierarchicalMultiCategorical.for_nvec([6, 1024, 9, 9, 9, 9])      # declare verb: valid
 
 
 def test_zoom_head_is_credited_by_both_zoom_verbs():
@@ -135,3 +136,14 @@ def test_to_deterministic_is_per_head_argmax():
     split = torch.split(logits, NVEC, dim=-1)
     expected = torch.stack([s.argmax(-1) for s in split], dim=-1)
     assert torch.equal(a.long(), expected)
+
+
+def test_declare_verb_trains_no_argument_head():
+    """Verb 5 (declare) takes no arguments: its log-prob is the verb term only,
+    so changing every argument logit leaves it unchanged."""
+    cls = HierarchicalMultiCategorical.for_nvec([6, 8, 3, 3, 3, 3])
+    n = 6 + 8 + 3 * 3 + 3
+    base = torch.zeros(1, n)
+    moved = base.clone(); moved[:, 6:] = torch.randn(1, n - 6)
+    a = torch.tensor([[5, 2, 1, 1, 1, 1]])
+    assert torch.allclose(cls.from_logits(base).logp(a), cls.from_logits(moved).logp(a))
