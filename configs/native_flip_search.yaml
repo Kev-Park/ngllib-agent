@@ -24,8 +24,8 @@ env:
   not_selected_alpha: 0.3
   flip:
     seg_url: precomputed://gs://flywire_v141_m630
-    table: /scratch/kp0374/search_bank_v630_sv3d/local_bank/train.npz
-    mesh_dir: /scratch/kp0374/search_bank_v630_sv3d/local_bank/meshes_train
+    table: /scratch/kp0374/search_bank_v630_sv3d/local_bank/train_gated.npz
+    mesh_dir: /scratch/kp0374/search_bank_v630_sv3d/local_bank/meshes_train_gated
     mesh_fallback_url: graphene://https://prod.flywire-daf.com/segmentation/1.0/flywire_public
 
 task:

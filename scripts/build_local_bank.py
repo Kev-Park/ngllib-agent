@@ -75,6 +75,44 @@ def split_of(neuron: int, eval_frac: float) -> str:
     return "eval" if h < eval_frac else "train"
 
 
+def write_phase_table(g, path):
+    """Write a phase's flip table from its site rows (one rule per atom; first
+    site wins). Returns the kept site ids. Rules: compose_pairs (old, new) ->
+    drawn label. Mesh specs per changed drawn label: static base +/- the atoms'
+    level-2 nodes (merge: x loses the atom, m is the atom alone; split: b gains
+    it, w loses it)."""
+    rules, seen, keep = {}, set(), []
+    for r in g.itertuples():
+        key = (r.atom_old, r.atom_new)
+        if key in seen:
+            continue
+        seen.add(key); rules[key] = r.drawn_as; keep.append(r.site_id)
+    add, sub, base = defaultdict(set), defaultdict(set), {}
+    for r in g[g["site_id"].isin(keep)].itertuples():
+        nodes = set(json.loads(r.atom_l2))
+        if r.kind == "merge":
+            base.setdefault(r.base_obj, r.base_obj); sub[r.base_obj] |= nodes
+            base.setdefault(r.drawn_as, 0); add[r.drawn_as] |= nodes
+        else:
+            base.setdefault(r.drawn_as, r.drawn_as); add[r.drawn_as] |= nodes
+            base.setdefault(r.base_obj, r.base_obj); sub[r.base_obj] |= nodes
+    labels = sorted(base)
+
+    def csr(d):
+        off, flat = [0], []
+        for lab in labels:
+            flat += sorted(d.get(lab, ())); off.append(len(flat))
+        return np.array(off, np.int64), np.array(flat, np.uint64)
+    a_off, a_l2 = csr(add); s_off, s_l2 = csr(sub)
+    pairs = sorted(rules.items())
+    np.savez(path, pair_old=np.array([k[0] for k, _ in pairs], np.uint64),
+             pair_new=np.array([k[1] for k, _ in pairs], np.uint64),
+             pair_out=np.array([v for _, v in pairs], np.uint64),
+             mesh_label=np.array(labels, np.uint64), mesh_base=np.array([base[l] for l in labels], np.uint64),
+             add_offsets=a_off, add_l2=a_l2, sub_offsets=s_off, sub_l2=s_l2)
+    return keep
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bank", required=True)
@@ -210,39 +248,9 @@ def main() -> int:
 
     for phase in ("train", "eval"):
         g = ok[ok["split"] == phase]
-        rules, seen = {}, set()
-        keep = []
-        for r in g.itertuples():
-            key = (r.atom_old, r.atom_new)
-            if key in seen:                     # one rule per atom
-                continue
-            seen.add(key); rules[key] = r.drawn_as; keep.append(r.site_id)
+        keep = write_phase_table(g, os.path.join(args.out, f"{phase}.npz"))
         ok.loc[ok["site_id"].isin(keep), f"in_{phase}"] = True
-        # mesh specs: drawn label -> static base +/- level-2 nodes
-        add, sub, base = defaultdict(set), defaultdict(set), {}
-        for r in g[g["site_id"].isin(keep)].itertuples():
-            nodes = set(json.loads(r.atom_l2))
-            if r.kind == "merge":                # x loses the atom; m is the atom alone
-                base.setdefault(r.base_obj, r.base_obj); sub[r.base_obj] |= nodes
-                base.setdefault(r.drawn_as, 0); add[r.drawn_as] |= nodes
-            else:                                # b gains the atom; w loses it
-                base.setdefault(r.drawn_as, r.drawn_as); add[r.drawn_as] |= nodes
-                base.setdefault(r.base_obj, r.base_obj); sub[r.base_obj] |= nodes
-        labels = sorted(base)
-        def csr(d):
-            off, flat = [0], []
-            for lab in labels:
-                flat += sorted(d.get(lab, ())); off.append(len(flat))
-            return np.array(off, np.int64), np.array(flat, np.uint64)
-        a_off, a_l2 = csr(add); s_off, s_l2 = csr(sub)
-        pairs = sorted(rules.items())
-        np.savez(os.path.join(args.out, f"{phase}.npz"),
-                 pair_old=np.array([k[0] for k, _ in pairs], np.uint64),
-                 pair_new=np.array([k[1] for k, _ in pairs], np.uint64),
-                 pair_out=np.array([v for _, v in pairs], np.uint64),
-                 mesh_label=np.array(labels, np.uint64), mesh_base=np.array([base[l] for l in labels], np.uint64),
-                 add_offsets=a_off, add_l2=a_l2, sub_offsets=s_off, sub_l2=s_l2)
-        print(f"[lbank] {phase}: {len(pairs)} local flips, {len(labels)} drawn labels with a changed mesh "
+        print(f"[lbank] {phase}: {len(keep)} local flips "
               f"(merge {int((g['kind'] == 'merge').sum())} / split {int((g['kind'] == 'split').sum())}); "
               f"dense (unit edits>=50) {int((g['unit_ops'] >= 50).sum())}", flush=True)
     pq.write_table(pa.Table.from_pandas(ok, preserve_index=False), os.path.join(args.out, "local_sites.parquet"))
