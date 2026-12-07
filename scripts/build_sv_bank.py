@@ -172,14 +172,35 @@ def build(args):
             rec["reason"] = f"error: {str(e)[:80]}"
         return rec
 
-    rows, t1 = [], time.time()
-    with ThreadPoolExecutor(args.workers) as ex:
-        for i, r in enumerate(ex.map(one, list(cand.itertuples()))):
-            rows.append(r)
-            if (i + 1) % 2000 == 0:
-                ok = sum(x["status"] == "ok" for x in rows)
-                print(f"[sv] {i + 1}/{len(cand)} ok {ok} ({time.time() - t1:.0f}s)", flush=True)
+    # Checkpoints (preemptible partition): every CKPT results go to
+    # <out>/part_*.pkl; a restart loads them and skips those ops.
+    import glob
+    import pickle
     os.makedirs(args.out, exist_ok=True)
+    rows = []
+    for f in sorted(glob.glob(os.path.join(args.out, "part_*.pkl"))):
+        with open(f, "rb") as fh:
+            rows += pickle.load(fh)
+    done = {r["site_id"] for r in rows}
+    todo = cand[~cand["op"].isin(done)]
+    print(f"[sv] resumed {len(rows)} done from checkpoints; {len(todo)} to go", flush=True)
+    t1, buf, n_part = time.time(), [], len(glob.glob(os.path.join(args.out, "part_*.pkl")))
+
+    def flush(buf, n):
+        tmp = os.path.join(args.out, f"part_{n:05d}.pkl.tmp")
+        with open(tmp, "wb") as fh:
+            pickle.dump(buf, fh)
+        os.replace(tmp, tmp[:-4])
+
+    with ThreadPoolExecutor(args.workers) as ex:
+        for i, r in enumerate(ex.map(one, list(todo.itertuples()))):
+            rows.append(r); buf.append(r)
+            if len(buf) >= 2000:
+                flush(buf, n_part); n_part += 1; buf = []
+                ok = sum(x["status"] == "ok" for x in rows)
+                print(f"[sv] {len(rows)}/{len(cand)} ok {ok} ({time.time() - t1:.0f}s)", flush=True)
+    if buf:
+        flush(buf, n_part)
     # Build tables from the ok rows ALONE (mixed rows make id columns float64,
     # which rounds 18-digit ids -- 2026-12-06).
     okr = [r for r in rows if r["status"] == "ok"]
