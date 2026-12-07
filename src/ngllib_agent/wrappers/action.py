@@ -32,7 +32,8 @@ _NGL_EDIT_STATE = 3
 @dataclass(frozen=True)
 class ActionSpec:
     # 3 = right_click / rotate / zoom (every checkpoint before 2026-09-10);
-    # 4 adds double_click; 5 adds xs_zoom, the 2D pane's own zoom. Part of the
+    # 4 adds double_click; 5 adds xs_zoom, the 2D pane's own zoom; 6 adds
+    # declare (search task: an error is at the crosshair; no arguments). Part of the
     # spec because it sizes the policy head: a 3-verb checkpoint cannot be
     # loaded into a 4-verb module. Configs say which they are (action.verbs);
     # the default is the current action space.
@@ -70,8 +71,8 @@ class ActionSpec:
         return self.grid_rows * self.grid_cols
 
     def __post_init__(self) -> None:
-        if self.verbs not in (3, 4, 5):
-            raise ValueError(f"verbs must be 3, 4 or 5; got {self.verbs}")
+        if self.verbs not in (3, 4, 5, 6):
+            raise ValueError(f"verbs must be 3, 4, 5 or 6; got {self.verbs}")
         if self.split_click_heads and self.verbs < 4:
             raise ValueError("split_click_heads needs the double_click verb (verbs >= 4)")
 
@@ -142,6 +143,11 @@ def decode(md_action, spec: ActionSpec, orient_dim: int = 3) -> dict[str, Any]:
     elif a_type == 4 and spec.verbs == 5:  # xs_zoom: the 2D pane's own zoom
         act["action_type"] = _NGL_EDIT_STATE
         act["delta_xs_scale"][0] = _bin_to_signed(dzoom, spec.zoom_bins, spec.xs_zoom_step)
+    elif a_type == 5 and spec.verbs == 6:  # declare: "there is an error at the crosshair"
+        # No viewer change (a zero state edit); the flag rides on the Dict action
+        # to the task's reward/termination factories (search task, 2026-12-07).
+        act["action_type"] = _NGL_EDIT_STATE
+        act["declare"] = 1
     elif a_type == 3 and spec.verbs >= 4:  # double_click: NG `select` toggles the segment
         act["action_type"] = _NGL_DOUBLE_CLICK
         x, y = cell_to_pixel(cell, spec)

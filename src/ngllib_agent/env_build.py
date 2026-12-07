@@ -144,6 +144,19 @@ def build_env(cfg: dict[str, Any], first_episode_limit: int | None = None, frame
             sim_kwargs["click_bounds"] = tuple(ac["click_bounds"])
         if layout_start_url:
             sim_kwargs["dataset"] = DatasetSpec.from_start_url(layout_start_url)
+        if ec.get("flip"):
+            # Error/fixed flip (search task): an older snapshot + a phase table
+            # (+ prebuilt meshes) layered on the same dataset -- ngllib search-env.
+            import dataclasses
+            from ngllib.dataset import default_start_url
+
+            fc = ec["flip"]
+            base = sim_kwargs.get("dataset") or DatasetSpec.from_start_url(default_start_url())
+            sim_kwargs["dataset"] = dataclasses.replace(
+                base, flip_seg_url=fc["seg_url"], flip_table=fc["table"],
+                flip_mesh_dir=fc.get("mesh_dir"), mesh_fallback_url=fc.get("mesh_fallback_url"))
+        if "not_selected_alpha" in ec:
+            sim_kwargs["not_selected_alpha"] = float(ec["not_selected_alpha"])
         renderer = SimulatorRenderer(**layout, **sim_kwargs)
         # The simulator has always defaulted to reset-ahead prefetch (its
         # warm work is a background fetch, free to start immediately).

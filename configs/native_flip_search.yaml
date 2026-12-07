@@ -1,0 +1,96 @@
+# Error-search task on the v630 -> v783 LOCAL-flip bank (toy case: see
+# SEARCH_ENV_CONSIDERATIONS.md 2026-12-04 scope note). PROPOSAL -- needs the
+# user's sign-off on the task/observation setup before any real training run
+# (standing rule); smoke runs only until then.
+#
+# World: the simulator draws the TRAIN-phase local-flip table: every gated
+# train site shows its error, everything else is fixed (v783). Requires ngllib
+# `search-env` (flip_* dataset fields, prebuilt meshes, not_selected_alpha).
+# Task (ngllib_agent.search): declare verb (verbs: 6) at the crosshair; a
+# declare within 3 um of any target ends the episode (+1), other declares cost
+# 0.02; no shaping; spawns weighted toward flipped sites (exponential, 10 um
+# scale) -- user decisions 2026-12-06.
+# Observation/policy: the reviewed v7 design (raw DINO patch tokens, CNN
+# trunk) unchanged except the verb head (+declare) and the 2D view: every
+# segment painted at 0.3 around the selection (proofreader view).
+
+env:
+  backend: simulator
+  parquet_path: /scratch/kp0374/ngllib-agent/segment_positions.parquet   # uniform spawns
+  orientation: euler
+  headless: true
+  renderer: gpu
+  max_episode_steps: 600
+  not_selected_alpha: 0.3
+  flip:
+    seg_url: precomputed://gs://flywire_v141_m630
+    table: /scratch/kp0374/search_bank_v630_sv3d/local_bank/train.npz
+    mesh_dir: /scratch/kp0374/search_bank_v630_sv3d/local_bank/meshes_train
+    mesh_fallback_url: graphene://https://prod.flywire-daf.com/segmentation/1.0/flywire_public
+
+task:
+  factory: ngllib_agent.search:flip_search_task
+
+search:
+  sites: /scratch/kp0374/search_bank_v630_sv3d/local_bank/local_sites.parquet
+  gate: /scratch/kp0374/search_bank_v630_sv3d/local_bank/gate_train.parquet
+  phase: train
+  spawn:
+    near_scale_um: 10.0
+    min_um: 4.0
+    max_um: 60.0
+    uniform_frac_start: 0.1
+    uniform_frac_end: 0.5
+    anneal_steps: 3000000
+    projection_scale_range: [4000, 20000]
+    cross_section_scale: 1.0
+
+obs:
+  mode: dino
+  use_left_pane: true
+  dino:
+    model_name: dinov2_vits14
+    input_size: 224
+    cuda_graph: true
+    patch_tokens: true
+  pos_state_scale: [1.0e5, 1.0e5, 1.0e5, 1.0, 1.0, 1.0, 1.0, 1.0e4]
+
+model:
+  cell_entropy_stopgrad: true
+  pos_hidden_dim: 64
+  normalize_entropy: true
+  cell_entropy_scale: 1.0
+  spatial_channels: 128
+  spatial_blocks: 3
+  flat_channels: 16
+  hidden: 512
+  autocast_bf16: true
+
+action:
+  verbs: 6                # right_click / rotate / zoom / double_click / xs_zoom / declare
+  xs_zoom_step: 0.25
+  grid_rows: 16
+  grid_cols: 32
+  click_bounds: [0, 23, 1800, 876]
+  rotation_bins_per_axis: 9
+  rotation_step_rad: 0.08
+  zoom_bins: 9
+  zoom_step: 500.0
+
+reward:
+  eps_um: 3.0
+  success: 1.0
+  wrong_declare_penalty: -0.02
+  shaping_coef: 0.0       # option: potential-based inverse-distance approach bonus
+  shaping_scale_um: 10.0
+
+ppo:
+  train_batch_size: 16000
+  sgd_minibatch_size: 512
+  num_sgd_iter: 4
+  entropy_coeff: [[0, 0.2], [900000, 0.05], [3000000, 0.01]]
+  gamma: 0.99
+  lambda: 0.95
+  clip_param: 0.2
+  lr: 3.0e-4
+  kl_target: 0.01

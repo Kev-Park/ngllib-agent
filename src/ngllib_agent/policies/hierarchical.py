@@ -87,11 +87,13 @@ class HierarchicalMultiCategorical(TorchMultiCategorical):
         # the head, so it comes from the ActionSpec the config declares -- a
         # 3-verb checkpoint loads only into a 3-verb module.
         split = len(lens) == 7
-        if not ((len(lens) == 6 and lens[0] in (3, 4, 5))
-                or (split and lens[0] in (4, 5))):
+        # 6 adds declare (search task): an argument-free verb, so no gate below
+        # names it -- its log-prob, entropy and KL are the verb head's alone.
+        if not ((len(lens) == 6 and lens[0] in (3, 4, 5, 6))
+                or (split and lens[0] in (4, 5, 6))):
             raise ValueError(
-                f"expected nvec [3|4|5, cells, R, R, R, Z] or "
-                f"[4|5, cells_rc, cells_dbl, R, R, R, Z]; got {lens}")
+                f"expected nvec [3|4|5|6, cells, R, R, R, Z] or "
+                f"[4|5|6, cells_rc, cells_dbl, R, R, R, Z]; got {lens}")
 
         class _Bound(cls):
             _input_lens = lens
