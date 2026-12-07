@@ -13,6 +13,7 @@
 # Whole-history supervoxel bank, one shard per array task
 # (scripts/build_sv_bank.py --shard k/n). Afterwards: --merge, --tables, gate.
 #   sbatch --array=0-15 scripts/sv_bank_full.slurm
+#   dry run: --export=ALL,OUT=<dir>,EXTRA="--sample 300" --array=0-1
 # A shard whose sv_sites.parquet exists is skipped (requeue after preemption).
 set -eu
 WT=/scratch/kp0374/wt/ngllib-agent-search-env
@@ -22,4 +23,4 @@ D=$OUT/shard_$(printf %03d "$K")
 if [ -f "$D/sv_sites.parquet" ]; then echo "shard $K done already"; exit 0; fi
 export PYTHONUNBUFFERED=1 PYTHONPATH=$WT/src
 /scratch/kp0374/ngllib-agent/.venv/bin/python "$WT/scripts/build_sv_bank.py" \
-  --store /scratch/kp0374/flywire_edit_store --out "$OUT" --shard "$K/$N" --workers 24
+  --store /scratch/kp0374/flywire_edit_store --out "$OUT" --shard "$K/$N" --workers 24 ${EXTRA:-}
