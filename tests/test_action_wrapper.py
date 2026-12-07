@@ -125,7 +125,7 @@ def test_three_verb_spec_matches_legacy_checkpoints():
         with pytest.raises(ValueError):
             decode([verb, 0, 4, 4, 4, 4], legacy)
     with pytest.raises(ValueError):
-        ActionSpec(verbs=6)
+        ActionSpec(verbs=7)      # 6 = + declare (search task, 2026-12-07)
 
 
 def test_hierarchical_head_accepts_both_verb_counts():
@@ -142,7 +142,7 @@ def test_hierarchical_head_accepts_both_verb_counts():
         assert torch.isfinite(d.entropy()).all()
         assert torch.isfinite(d.kl(cls.from_logits(logits + 0.1))).all()
     with pytest.raises(ValueError):
-        HierarchicalMultiCategorical.for_nvec([6, 8, 3, 3, 3, 3])
+        HierarchicalMultiCategorical.for_nvec([7, 8, 3, 3, 3, 3])
 
 
 def test_xs_zoom_verb_edits_the_2d_pane_only():
@@ -182,9 +182,9 @@ def test_a_four_verb_spec_cannot_emit_xs_zoom():
         decode([4, 0, 4, 4, 4, 6], spec)
 
 
-def test_verbs_must_be_3_4_or_5():
+def test_verbs_must_be_3_to_6():
     with pytest.raises(ValueError):
-        ActionSpec(verbs=6)
+        ActionSpec(verbs=7)
 
 
 def test_split_click_heads_layout_and_decode():
