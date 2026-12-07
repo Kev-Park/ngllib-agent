@@ -140,7 +140,7 @@ def decode(md_action, spec: ActionSpec, orient_dim: int = 3) -> dict[str, Any]:
     elif a_type == 2:  # zoom (projection scale delta)
         act["action_type"] = _NGL_EDIT_STATE
         act["delta_proj_scale"][0] = _bin_to_signed(dzoom, spec.zoom_bins, spec.zoom_step)
-    elif a_type == 4 and spec.verbs == 5:  # xs_zoom: the 2D pane's own zoom
+    elif a_type == 4 and spec.verbs >= 5:  # xs_zoom: the 2D pane's own zoom
         act["action_type"] = _NGL_EDIT_STATE
         act["delta_xs_scale"][0] = _bin_to_signed(dzoom, spec.zoom_bins, spec.xs_zoom_step)
     elif a_type == 5 and spec.verbs == 6:  # declare: "there is an error at the crosshair"

@@ -94,3 +94,9 @@ def test_uniform_fraction_uses_the_skeleton_provider():
     prov = FlipSearchProvider(_sites(), idx, skel, uniform_frac_start=1.0)
     st, info = prov(np.random.default_rng(1), None)
     assert info["spawn"] == "uniform" and np.allclose(st["position"], far)
+
+
+def test_six_verbs_keep_every_earlier_verb():
+    spec = ActionSpec(verbs=6)
+    assert decode([4, 0, 4, 4, 4, 8], spec)["delta_xs_scale"][0] != 0      # xs_zoom still decodes
+    assert decode([3, 5, 4, 4, 4, 4], spec)["action_type"] == 2              # double_click
