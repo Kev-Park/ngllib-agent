@@ -23,7 +23,7 @@ B=/scratch/kp0374/search_bank_v630_sv3d/local_bank
 cd "$WT"
 export PYTHONUNBUFFERED=1 PYTHONPATH=$NG/src:$WT/src
 PY=/scratch/kp0374/ngllib-agent/.venv/bin/python
-SETS="--set search.phase=eval --set search.gate=$B/gate_eval.parquet --set env.flip.table=$B/eval.npz --set env.flip.mesh_dir=$B/meshes_eval"
+SETS="--set search.phase=eval --set search.gate=$B/gate_eval.parquet --set env.flip.table=$B/eval_gated.npz --set env.flip.mesh_dir=$B/meshes_eval_gated"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 echo "=== [1/3] agent tests ==="
 $PY -m pytest -q -p no:cacheprovider tests/test_search.py tests/test_action_wrapper.py 2>&1 | tail -5
