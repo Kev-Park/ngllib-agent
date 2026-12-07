@@ -312,6 +312,11 @@ def tables(args):
         order = np.argsort(ids, kind="stable")
         for k, v in (("ids", ids), ("new", new), ("out", out)):
             np.save(os.path.join(d, f"{k}.npy"), np.asarray(v, np.uint64)[order])
+        # distinct (fixed, drawn) pairs: one per site, vs ~10^8 rules (ngllib flip_sv_patterns)
+        kept = g[g["site_id"].isin(keep)]
+        pat = np.unique(np.stack([kept["atom_new"].to_numpy(np.uint64), kept["drawn_as"].to_numpy(np.uint64)], 1),
+                        axis=0)
+        np.save(os.path.join(d, "pat.npy"), pat.reshape(-1, 2))
         print(f"[sv] {tag}: {len(keep)}/{len(g)} sites (overlap dropped {len(g) - len(keep)}); "
               f"{len(ids)} supervoxel rules ({ids.nbytes * 3 / 2**20:.0f} MB mmap)", flush=True)
     sites.to_parquet(os.path.join(args.out, "sv_sites.parquet"), index=False)
