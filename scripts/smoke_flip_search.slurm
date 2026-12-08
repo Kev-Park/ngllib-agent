@@ -29,6 +29,8 @@ echo "=== [1/3] agent tests ==="
 $PY -m pytest -q -p no:cacheprovider tests/test_search.py tests/test_action_wrapper.py 2>&1 | tail -5
 echo "=== [2/3] env sanity + oracle ==="
 $PY scripts/sanity_flip_search.py --config configs/native_flip_search.yaml $SETS --steps 30
+# ENV_ONLY=1: environment checks only (no PPO)
+if [ "${ENV_ONLY:-0}" = 1 ]; then echo "SMOKE_DONE (env only)"; exit 0; fi
 echo "=== [3/3] PPO 2 iterations (tiny batch) ==="
 $PY -m ngllib_agent.train --config configs/native_flip_search.yaml $SETS --run-name flip-search-smoke \
   --iters 2 --num-env-runners 1 --num-envs-per-env-runner 2 --num-gpus-per-env-runner 0.5 \
