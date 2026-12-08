@@ -12,7 +12,8 @@
 #     with no vis_<phase>_gc_<k>.parquet yet (checkpointed ones resume), then 3-4
 #   CLUSTER=spock: submit on spock (partition all; shares /scratch + venv)
 #   IDX_TRAIN=.. IDX_EVAL=..: explicit shard lists (split work across clusters;
-#     a shard must run on ONE cluster at a time -- checkpoints are per shard)
+#     a shard must run on ONE cluster at a time -- checkpoints are per shard;
+#     IDX_<phase>=skip submits nothing for that phase)
 #   ONLY=vis: stop after step 2
 set -eu
 BUILD=${1:-}
@@ -51,6 +52,7 @@ for P in train eval; do
     idx=$(for k in $(seq 0 $((n - 1))); do [ -f "$OUT/vis_${P}_gc_$k.parquet" ] || echo $k; done | paste -sd,)
   fi
   if [ -z "$idx" ]; then echo "$P: all $n shards done"; continue; fi
+  if [ "$idx" = skip ]; then echo "$P: skipped"; continue; fi
   v=$(sbatch --parsable $COMMON $DEP --array=$idx --time=06:00:00 \
     --export=ALL,B=$OUT,PHASE=$P,TABLE=$P.npz,WHICH=all,SITES=sv_sites.parquet,TAG=_gc,NSHARD=$n,EXTRA="--gate-cols --sv-url $SV" \
     "$NG/scripts/measure_flip_visibility.slurm")
