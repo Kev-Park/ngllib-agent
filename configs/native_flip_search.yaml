@@ -24,16 +24,16 @@ env:
   not_selected_alpha: 0.3
   flip:
     seg_url: precomputed://gs://flywire_v141_m630
-    table: /scratch/kp0374/search_bank_v630_sv3d/local_bank/train_gated.npz
-    mesh_dir: /scratch/kp0374/search_bank_v630_sv3d/local_bank/meshes_train_gated
+    table: /scratch/kp0374/search_bank_v630_exact/local_bank/train_gated.npz
+    mesh_dir: /scratch/kp0374/search_bank_v630_exact/local_bank/meshes_train_gated
     mesh_fallback_url: graphene://https://prod.flywire-daf.com/segmentation/1.0/flywire_public
 
 task:
   factory: ngllib_agent.search:flip_search_task
 
 search:
-  sites: /scratch/kp0374/search_bank_v630_sv3d/local_bank/local_sites.parquet
-  gate: /scratch/kp0374/search_bank_v630_sv3d/local_bank/final_train.parquet
+  sites: /scratch/kp0374/search_bank_v630_exact/local_bank/local_sites.parquet
+  gate: /scratch/kp0374/search_bank_v630_exact/local_bank/final_train.parquet
   phase: train
   spawn:
     near_scale_um: 10.0

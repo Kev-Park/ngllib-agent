@@ -19,7 +19,7 @@
 set -eu
 WT=/scratch/kp0374/wt/ngllib-agent-search-env
 NG=/scratch/kp0374/wt/ngllib-search-env
-B=/scratch/kp0374/search_bank_v630_sv3d/local_bank
+B=/scratch/kp0374/search_bank_v630_exact/local_bank
 cd "$WT"
 export PYTHONUNBUFFERED=1 PYTHONPATH=$NG/src:$WT/src
 PY=/scratch/kp0374/ngllib-agent/.venv/bin/python

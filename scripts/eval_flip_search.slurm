@@ -20,8 +20,8 @@
 set -eu
 WT=/scratch/kp0374/wt/ngllib-agent-search-env
 NG=/scratch/kp0374/wt/ngllib-search-env
-B=/scratch/kp0374/search_bank_v630_sv3d/local_bank
-OUT=/scratch/kp0374/search_bank_v630_sv3d/search_eval
+B=/scratch/kp0374/search_bank_v630_exact/local_bank
+OUT=/scratch/kp0374/search_bank_v630_exact/search_eval
 TAG=${TAG:-smoke}; N=${N:-20}; NPROBE=${NPROBE:-0}; STEPS=${STEPS:-100}; POLICY=${POLICY:---random}
 NAME=${NAME:-$(echo "$POLICY" | md5sum | cut -c1-8)}
 mkdir -p "$OUT"
