@@ -10,6 +10,10 @@
 #   bash scripts/launch_sv_post.sh <build array job id>
 #   FROM=vis bash scripts/launch_sv_post.sh   resume after step 1: only the shards
 #     with no vis_<phase>_gc_<k>.parquet yet (checkpointed ones resume), then 3-4
+#   CLUSTER=spock: submit on spock (partition all; shares /scratch + venv)
+#   IDX_TRAIN=.. IDX_EVAL=..: explicit shard lists (split work across clusters;
+#     a shard must run on ONE cluster at a time -- checkpoints are per shard)
+#   ONLY=vis: stop after step 2
 set -eu
 BUILD=${1:-}
 FROM=${FROM:-build}
@@ -22,7 +26,9 @@ NV_TRAIN=${NV_TRAIN:-160}
 NV_EVAL=${NV_EVAL:-40}
 NM=${NM:-32}
 LOG=$WT/slurm_outputs
-COMMON="--partition=preempt --account=pni --qos=normal --requeue"
+PART=preempt
+[ "${CLUSTER:-sarek}" = spock ] && PART=all
+COMMON="--partition=$PART --account=pni --qos=normal --requeue"
 SVB="cd $WT && PYTHONUNBUFFERED=1 $PY scripts/build_sv_bank.py --out $OUT"
 
 DEP=""
@@ -36,18 +42,22 @@ fi
 V=""
 for P in train eval; do
   n=$NV_TRAIN; [ $P = eval ] && n=$NV_EVAL
-  if [ "$FROM" = build ]; then
+  want=IDX_${P^^}
+  if [ -n "${!want:-}" ]; then
+    idx=${!want}
+  elif [ "$FROM" = build ]; then
     idx=0-$((n - 1))
   else
     idx=$(for k in $(seq 0 $((n - 1))); do [ -f "$OUT/vis_${P}_gc_$k.parquet" ] || echo $k; done | paste -sd,)
   fi
   if [ -z "$idx" ]; then echo "$P: all $n shards done"; continue; fi
-  v=$(sbatch --parsable $DEP --array=$idx --time=06:00:00 \
+  v=$(sbatch --parsable $COMMON $DEP --array=$idx --time=06:00:00 \
     --export=ALL,B=$OUT,PHASE=$P,TABLE=$P.npz,WHICH=all,SITES=sv_sites.parquet,TAG=_gc,NSHARD=$n,EXTRA="--gate-cols --sv-url $SV" \
     "$NG/scripts/measure_flip_visibility.slurm")
   echo "$P: shards $idx -> $v"
   V="$V:$v"
 done
+if [ "${ONLY:-}" = vis ]; then echo "CHAIN vis=${V#:} (ONLY=vis)"; exit 0; fi
 ADEP=""
 [ -n "$V" ] && ADEP="--dependency=afterok$V"
 A=$(sbatch --parsable $COMMON $ADEP --job-name=sv-accept --cpus-per-task=8 --mem=256G \
