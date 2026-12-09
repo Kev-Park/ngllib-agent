@@ -84,6 +84,21 @@ def test_near_spawns_respect_distance_band_and_eps():
     assert np.mean(d < 15) > np.mean(d > 30)        # density falls with distance
 
 
+def test_crowded_anchor_is_redrawn_not_spawned_inside_min_um():
+    # site 7 sits in a 4 um target grid: every offset in [4, 10] um lands < 4 um from a target
+    g = np.arange(-16_000.0, 16_001.0, 4000.0)
+    grid = TARGET_NM + np.stack(np.meshgrid(g, g, g), -1).reshape(-1, 3)
+    clear = TARGET_NM + [1_000_000.0, 0, 0]
+    idx = TargetIndex(np.vstack([grid, clear[None]]))
+    sites = pd.DataFrame({"site_id": [7, 8], "cx": [TARGET_NM[0], clear[0]], "cy": [TARGET_NM[1], clear[1]],
+                          "cz": [TARGET_NM[2], clear[2]], "points_nm": ["[]", "[]"]})
+    prov = FlipSearchProvider(sites, idx, None, min_um=4.0, max_um=10.0, eps_um=1.0)
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        _, info = prov(rng, None)
+        assert info["nearest_target_um"] >= 4.0 and info["anchor_site"] == 8
+
+
 def test_uniform_fraction_uses_the_skeleton_provider():
     idx = TargetIndex(TARGET_NM[None, :])
     far = (TARGET_NM + [500_000.0, 0, 0]) / VOX

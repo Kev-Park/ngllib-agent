@@ -175,13 +175,17 @@ class FlipSearchProvider:
         return self.u0 + (self.u1 - self.u0) * frac
 
     def _near(self, rng) -> tuple[np.ndarray, dict]:
-        i = int(rng.integers(len(self.ctr)))
-        for _ in range(50):
-            d = float(np.clip(rng.exponential(self.near_scale), self.min_d, self.max_d))
-            v = rng.normal(size=3); v /= np.linalg.norm(v)
-            p = self.ctr[i] + d * v
-            if self.index.nearest(p)[0] >= max(self.min_d, self.eps):
-                return p, {"spawn": "near", "anchor_site": int(self.sites["site_id"].iloc[i]), "anchor_um": d / 1000}
+        # crowded anchors (other sites within ~min_um all round) can reject
+        # every offset: redraw the anchor rather than spawn inside min_um
+        for _ in range(20):
+            i = int(rng.integers(len(self.ctr)))
+            for _ in range(50):
+                d = float(np.clip(rng.exponential(self.near_scale), self.min_d, self.max_d))
+                v = rng.normal(size=3); v /= np.linalg.norm(v)
+                p = self.ctr[i] + d * v
+                if self.index.nearest(p)[0] >= max(self.min_d, self.eps):
+                    return p, {"spawn": "near", "anchor_site": int(self.sites["site_id"].iloc[i]),
+                               "anchor_um": d / 1000}
         return p, {"spawn": "near", "anchor_site": int(self.sites["site_id"].iloc[i]), "anchor_um": d / 1000}
 
     def _uniform(self, rng) -> tuple[np.ndarray, dict]:
