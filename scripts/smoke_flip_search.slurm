@@ -16,6 +16,8 @@
 # 2 tiny PPO iterations. Runs the search-env worktrees of BOTH repos ahead of
 # the production venv's editable main installs. Uses the EVAL phase tables
 # (their gate is done); the train config is otherwise unchanged.
+# PHASE=train: the config's own train-phase tables (no overrides).
+# ORACLE_N / SPAWN_N: scale the oracle (target points) and spawn checks.
 set -eu
 WT=/scratch/kp0374/wt/ngllib-agent-search-env
 NG=/scratch/kp0374/wt/ngllib-search-env
@@ -24,6 +26,7 @@ cd "$WT"
 export PYTHONUNBUFFERED=1 PYTHONPATH=$NG/src:$WT/src
 PY=/scratch/kp0374/ngllib-agent/.venv/bin/python
 SETS="--set search.phase=eval --set search.gate=$B/final_eval.parquet --set env.flip.table=$B/eval_gated.npz --set env.flip.mesh_dir=$B/meshes_eval_gated"
+if [ "${PHASE:-eval}" = train ]; then SETS=""; fi
 # SV=1: the whole-history supervoxel bank (supervoxel-keyed rules; in_eval = accepted set, no gate file)
 if [ "${SV:-0}" = 1 ]; then
   B=/scratch/kp0374/search_bank_sv/full
@@ -35,7 +38,7 @@ nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 echo "=== [1/3] agent tests ==="
 $PY -m pytest -q -p no:cacheprovider tests/test_search.py tests/test_action_wrapper.py 2>&1 | tail -5
 echo "=== [2/3] env sanity + oracle ==="
-$PY scripts/sanity_flip_search.py --config configs/native_flip_search.yaml $SETS --steps 30
+$PY scripts/sanity_flip_search.py --config configs/native_flip_search.yaml $SETS --steps 30 --oracle-n "${ORACLE_N:-1}" --spawn-n "${SPAWN_N:-0}"
 # ENV_ONLY=1: environment checks only (no PPO)
 if [ "${ENV_ONLY:-0}" = 1 ]; then echo "SMOKE_DONE (env only)"; exit 0; fi
 echo "=== [3/3] PPO 2 iterations (tiny batch) ==="

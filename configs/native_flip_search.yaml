@@ -7,7 +7,7 @@
 # train site shows its error, everything else is fixed (v783). Requires ngllib
 # `search-env` (flip_* dataset fields, prebuilt meshes, not_selected_alpha).
 # Task (ngllib_agent.search): declare verb (verbs: 6) at the crosshair; a
-# declare within 3 um of any target ends the episode (+1), other declares cost
+# declare within reward.eps_um (1 um, user decision 2026-12-09) of any target ends the episode (+1), other declares cost
 # 0.02; no shaping; spawns weighted toward flipped sites (exponential, 10 um
 # scale) -- user decisions 2026-12-06.
 # Observation/policy: the reviewed v7 design (raw DINO patch tokens, CNN
