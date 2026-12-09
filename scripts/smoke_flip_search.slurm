@@ -24,6 +24,13 @@ cd "$WT"
 export PYTHONUNBUFFERED=1 PYTHONPATH=$NG/src:$WT/src
 PY=/scratch/kp0374/ngllib-agent/.venv/bin/python
 SETS="--set search.phase=eval --set search.gate=$B/final_eval.parquet --set env.flip.table=$B/eval_gated.npz --set env.flip.mesh_dir=$B/meshes_eval_gated"
+# SV=1: the whole-history supervoxel bank (supervoxel-keyed rules; in_eval = accepted set, no gate file)
+if [ "${SV:-0}" = 1 ]; then
+  B=/scratch/kp0374/search_bank_sv/full
+  SETS="--set search.phase=eval --set search.gate=null --set search.sites=$B/sv_sites.parquet \
+--set env.flip.seg_url=null --set env.flip.sv_url=precomputed://gs://seunglab2/drosophila_v0/ws_190410_FAFB_v02_ws_size_threshold_200 \
+--set env.flip.table=$B/eval_gated.npz --set env.flip.mesh_dir=$B/meshes_eval_gated"
+fi
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 echo "=== [1/3] agent tests ==="
 $PY -m pytest -q -p no:cacheprovider tests/test_search.py tests/test_action_wrapper.py 2>&1 | tail -5

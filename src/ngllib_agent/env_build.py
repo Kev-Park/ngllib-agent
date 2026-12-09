@@ -145,15 +145,16 @@ def build_env(cfg: dict[str, Any], first_episode_limit: int | None = None, frame
         if layout_start_url:
             sim_kwargs["dataset"] = DatasetSpec.from_start_url(layout_start_url)
         if ec.get("flip"):
-            # Error/fixed flip (search task): an older snapshot + a phase table
-            # (+ prebuilt meshes) layered on the same dataset -- ngllib search-env.
+            # Error/fixed flip (search task): a phase table (+ prebuilt meshes)
+            # layered on the same dataset, keyed by an older snapshot (`seg_url`)
+            # or by supervoxels (`sv_url`, any edit time) -- ngllib search-env.
             import dataclasses
             from ngllib.dataset import default_start_url
 
             fc = ec["flip"]
             base = sim_kwargs.get("dataset") or DatasetSpec.from_start_url(default_start_url())
             sim_kwargs["dataset"] = dataclasses.replace(
-                base, flip_seg_url=fc["seg_url"], flip_table=fc["table"],
+                base, flip_seg_url=fc.get("seg_url"), flip_sv_url=fc.get("sv_url"), flip_table=fc["table"],
                 flip_mesh_dir=fc.get("mesh_dir"), mesh_fallback_url=fc.get("mesh_fallback_url"))
         if "not_selected_alpha" in ec:
             sim_kwargs["not_selected_alpha"] = float(ec["not_selected_alpha"])

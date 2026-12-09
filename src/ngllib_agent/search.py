@@ -43,9 +43,11 @@ def load_targets(sites_path: str, gate_path: str, phase: str):
         import pandas as pd
         sites = pd.read_parquet(sites_path)
         sites = sites[sites[f"in_{phase}"].astype(bool)]
-        gate = pd.read_parquet(gate_path)
-        ok = set(gate.loc[gate["passes"].astype(bool), "site_id"])
-        sites = sites[sites["site_id"].isin(ok)].reset_index(drop=True)
+        if gate_path:   # sv banks: in_<phase> is already the accepted, drawn set
+            gate = pd.read_parquet(gate_path)
+            ok = set(gate.loc[gate["passes"].astype(bool), "site_id"])
+            sites = sites[sites["site_id"].isin(ok)]
+        sites = sites.reset_index(drop=True)
         pts, owner = [], []
         for i, p in enumerate(sites["points_nm"]):
             q = np.asarray(json.loads(p), float).reshape(-1, 3)
@@ -216,7 +218,7 @@ class FlipSearchProvider:
 def flip_search_task(cfg, *, manifest=None):
     from .tasks import TaskComponents
     sc, rc, ec = cfg["search"], cfg.get("reward", {}), cfg.get("env", {})
-    sites, pts, _ = load_targets(sc["sites"], sc["gate"], sc["phase"])
+    sites, pts, _ = load_targets(sc["sites"], sc.get("gate"), sc["phase"])
     index = TargetIndex(pts)
     rcfg = SearchRewardConfig(eps_um=float(rc.get("eps_um", 3.0)), success=float(rc.get("success", 1.0)),
                               wrong_declare_penalty=float(rc.get("wrong_declare_penalty", -0.02)),

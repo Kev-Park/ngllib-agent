@@ -52,7 +52,7 @@ def main():
             obs, info = env.reset()
     print(f"RANDOM declares={declares}", flush=True)
 
-    sites, pts, owner = load_targets(cfg["search"]["sites"], cfg["search"]["gate"], cfg["search"]["phase"])
+    sites, pts, owner = load_targets(cfg["search"]["sites"], cfg["search"].get("gate"), cfg["search"]["phase"])
     p = pts[int(rng.integers(len(pts)))]
     base = {"projectionOrientation": [0, 0, 0, 1], "projectionScale": 8000.0, "crossSectionScale": 1.0,
             "segments": []}
