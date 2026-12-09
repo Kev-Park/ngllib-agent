@@ -247,6 +247,34 @@ flip-eligible; 8,038 train / 2,039 eval evident sites in eligible units,
   unit's own v630 objects, else m783.
 - Visual check: `Seung Lab/out/2026-12-04_v630-v783-unit-flip-check-v2-random-sites.png`.
 
+## 2026-12-09 — Production bank = exact-time v630 (USER DECISION); whole-history bank deferred
+
+**Current environment: the exact-time v630 local bank** (`/scratch/kp0374/search_bank_v630_exact/local_bank`,
+71,872 train / 18,468 eval accepted sites, 0 gate errors, env-only smoke PASS; default in
+`configs/native_flip_search.yaml`). We stay on it until we move off the v630/v783 snapshots
+and precompute our own volumes and meshes.
+
+A whole-history supervoxel bank was also built and passes the same env smoke
+(`/scratch/kp0374/search_bank_sv/full`, 885,979 train / 242,164 eval; run with
+`env.flip.sv_url` + `search.gate: null`, smoke `SV=1`). **Issue to resolve before using it —
+error co-location.** Drawing every human correction at once makes errors cluster: within the
+3 µm success radius, a true error has 2+ OTHER errors 65% of the time (mean 5); only 18% are
+alone (v630: 50% alone, 25% have 2+). So "is there an error at my location" would match
+several errors at once and a success would not identify one. At a 1 µm radius 65% are alone
+(v630: 90%). Errors cluster where proofreaders worked (random points: 72% have none within
+3 µm). Options when we get there: thin the drawn set to a minimum spacing (~2x eps), shrink
+eps, or score precision against the chance rate. Measurement: `Seung Lab` session 2026-12-09.
+
+Also deferred to the own-mesh step: **~760k sub-L2 edits** (moved piece is the majority of
+no level-2 fragment, so no L2-assembled mesh is possible; median ~3 supervoxels). Measure
+their visibility before building supervoxel-volume meshing; do NOT draw them 2D-only (2D/3D
+disagreement would leak the answer).
+
+Edit provenance (checked 2026-12-09): all 300 editors in the store are human-paced (median gap
+5–44 s, peak <= 49 edits/min); accepted sites are 87% lab proofreaders, 7% Eyewire, 5% one
+very high-volume lab account, 2% unaffiliated/unmatched. The store holds the edit history of
+neurons later marked proofread (crawl seeded from `proofread_neurons`), not every FlyWire edit.
+
 ## Open items
 
 - Lab asks: full operation-log export (avoids the ~5-day full-corpus API
