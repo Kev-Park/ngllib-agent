@@ -57,7 +57,18 @@ def main():
     base = {"projectionOrientation": [0, 0, 0, 1], "projectionScale": 8000.0, "crossSectionScale": 1.0,
             "segments": []}
     declare = env.action_space.sample(); declare[0] = n_verbs - 1
-    for label, pos, want_term in (("ON_TARGET", p, True), ("20UM_AWAY", p + [20_000.0, 0, 0], False)):
+    # "away": >= 2x eps from EVERY target (dense banks put other targets within
+    # eps of a fixed offset), searched over random directions at 20 um
+    from scipy.spatial import cKDTree
+    tree, eps = cKDTree(pts), float(cfg["search"].get("eps_um", 3.0)) * 1000.0
+    away = None
+    for _ in range(500):
+        v = rng.normal(size=3); q = p + 20_000.0 * v / np.linalg.norm(v)
+        if tree.query(q)[0] >= 2 * eps:
+            away = q; break
+    print(f"ORACLE away point: {'found' if away is not None else 'NONE within 500 tries (bank too dense)'}", flush=True)
+    checks = [("ON_TARGET", p, True)] + ([("20UM_AWAY", away, False)] if away is not None else [])
+    for label, pos, want_term in checks:
         env.reset(options={"state": {**base, "position": (p if want_term else pos) / VOXEL_NM}})
         _, r, term, _, _ = env.step(declare)
         ok = bool(term) == want_term and (r == 1.0 if want_term else r < 0)
