@@ -60,7 +60,7 @@ def main():
     # "away": >= 2x eps from EVERY target (dense banks put other targets within
     # eps of a fixed offset), searched over random directions at 20 um
     from scipy.spatial import cKDTree
-    tree, eps = cKDTree(pts), float(cfg["search"].get("eps_um", 3.0)) * 1000.0
+    tree, eps = cKDTree(pts), float(cfg.get("reward", {}).get("eps_um", 1.0)) * 1000.0
     away = None
     for _ in range(500):
         v = rng.normal(size=3); q = p + 20_000.0 * v / np.linalg.norm(v)

@@ -80,7 +80,7 @@ def cmd_starts(args):
         from ngllib_agent.providers import FlywireSkeletonProvider
         skel = FlywireSkeletonProvider(cfg["env"]["parquet_path"])
     kw = dict(near_scale_um=float(sp.get("near_scale_um", 10.0)), min_um=float(sp.get("min_um", 4.0)),
-              max_um=float(sp.get("max_um", 60.0)), eps_um=float(cfg.get("reward", {}).get("eps_um", 3.0)),
+              max_um=float(sp.get("max_um", 60.0)), eps_um=float(cfg.get("reward", {}).get("eps_um", 1.0)),
               projection_scale_range=tuple(sp.get("projection_scale_range", (4000.0, 20000.0))),
               cross_section_scale=float(sp.get("cross_section_scale", 1.0)))
     rng = np.random.default_rng(args.seed)
@@ -154,7 +154,7 @@ def cmd_report(args):
     from ngllib_agent.search import VOXEL_NM, TargetIndex, load_targets
     res = json.load(open(args.result))
     sc = res["search"]
-    eps = float(res["reward"].get("eps_um", 3.0)) * 1000
+    eps = float(res["reward"].get("eps_um", 1.0)) * 1000
     sites_e, pts_e, own_e = load_targets(sc["sites"], sc["gate"], "eval")
     idx_e = TargetIndex(pts_e)
     idx_t = None

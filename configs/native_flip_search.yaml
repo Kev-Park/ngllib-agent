@@ -78,7 +78,7 @@ action:
   zoom_step: 500.0
 
 reward:
-  eps_um: 3.0
+  eps_um: 1.0             # success radius; 1 um: 90% of v630 errors have no other error in range (user decision 2026-12-09)
   success: 1.0
   wrong_declare_penalty: -0.02
   shaping_coef: 0.0       # option: potential-based inverse-distance approach bonus

@@ -78,7 +78,7 @@ class TargetIndex:
 
 @dataclass(frozen=True)
 class SearchRewardConfig:
-    eps_um: float = 3.0
+    eps_um: float = 1.0
     success: float = 1.0
     wrong_declare_penalty: float = -0.02
     shaping_coef: float = 0.0            # 0 = off (decision 2026-12-06)
@@ -151,7 +151,7 @@ class FlipSearchProvider:
 
     def __init__(self, sites, index: TargetIndex, skeleton_provider=None, *, near_scale_um=10.0,
                  min_um=4.0, max_um=60.0, uniform_frac_start=0.0, uniform_frac_end=0.0,
-                 anneal_steps=0, progress_path=None, eps_um=3.0,
+                 anneal_steps=0, progress_path=None, eps_um=1.0,
                  projection_scale_range=(4000.0, 20000.0), cross_section_scale=1.0):
         self.sites, self.index, self.skel = sites, index, skeleton_provider
         self.ctr = np.stack([sites["cx"], sites["cy"], sites["cz"]], 1).astype(float) if len(sites) else None
@@ -220,7 +220,7 @@ def flip_search_task(cfg, *, manifest=None):
     sc, rc, ec = cfg["search"], cfg.get("reward", {}), cfg.get("env", {})
     sites, pts, _ = load_targets(sc["sites"], sc.get("gate"), sc["phase"])
     index = TargetIndex(pts)
-    rcfg = SearchRewardConfig(eps_um=float(rc.get("eps_um", 3.0)), success=float(rc.get("success", 1.0)),
+    rcfg = SearchRewardConfig(eps_um=float(rc.get("eps_um", 1.0)), success=float(rc.get("success", 1.0)),
                               wrong_declare_penalty=float(rc.get("wrong_declare_penalty", -0.02)),
                               shaping_coef=float(rc.get("shaping_coef", 0.0)),
                               shaping_scale_um=float(rc.get("shaping_scale_um", 10.0)))
