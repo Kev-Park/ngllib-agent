@@ -29,7 +29,11 @@ NM=${NM:-32}
 LOG=$WT/slurm_outputs
 PART=preempt
 [ "${CLUSTER:-sarek}" = spock ] && PART=all
+# spockmk2-02 fails every launch ("user env retrieval failed", 67x on 2026-12-08)
+EXCLUDE=${EXCLUDE-}
+[ "${CLUSTER:-sarek}" = spock ] && EXCLUDE=${EXCLUDE:-spockmk2-02}
 COMMON="--partition=$PART --account=pni --qos=normal --requeue"
+[ -n "$EXCLUDE" ] && COMMON="$COMMON --exclude=$EXCLUDE"
 SVB="cd $WT && PYTHONUNBUFFERED=1 $PY scripts/build_sv_bank.py --out $OUT"
 
 DEP=""
