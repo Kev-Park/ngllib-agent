@@ -45,6 +45,12 @@ export NGL_NATIVE_FETCH_WORKERS="${NGL_NATIVE_FETCH_WORKERS:-2}"
 export NGL_NATIVE_MESH_LRU_MB="${NGL_NATIVE_MESH_LRU_MB:-128}"
 export NGL_NATIVE_CHUNK_LRU_MB="${NGL_NATIVE_CHUNK_LRU_MB:-256}"
 export NGL_NATIVE_VAO_LRU_MB="${NGL_NATIVE_VAO_LRU_MB:-256}"
+if [ "$BACKEND" = viewer ]; then
+  # Every viewer environment has its own GL context and mesh budget, and its
+  # meshes are the coarse level: 64 MB each. At 256 MB the two runners that
+  # share the learner's GPU ran it out of memory (job 1113376).
+  export NGL_NATIVE_VAO_LRU_MB=64
+fi
 # The viewer's disk cache is OFF unless NGL_APP_CACHE_DIR is exported: this
 # task's bank of neurons is far larger than a run revisits (42 GB written in
 # an hour for almost no hits). It pays where episodes return to a small set
