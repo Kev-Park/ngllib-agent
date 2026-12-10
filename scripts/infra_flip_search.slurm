@@ -9,6 +9,7 @@
 #SBATCH --mem=360G
 #SBATCH --exclude=sarekl15-3,sarekl15-6,sarekl16-4,sarekl15-8,sarekl16-2,sarekl15-5
 #SBATCH --time=03:00:00
+#SBATCH --open-mode=append
 #SBATCH --output=/scratch/kp0374/wt/ngllib-agent-search-env/slurm_outputs/flip-search-infra-%j.out
 
 # Error-search INFRA test at the production topology (NOT a training run, no
@@ -19,6 +20,7 @@
 # native/r_train_zmaxleft_v6.slurm; runs the search-env worktrees of BOTH repos
 # ahead of the production venv's editable main installs.
 #   sbatch scripts/infra_flip_search.slurm [iters]
+#   soak + profile: PROFILE=1 sbatch scripts/infra_flip_search.slurm 40
 #   no-flip control (bank overhead A/B): --export=ALL,EXTRA_SETS="--set env.flip=null"
 set -eu
 WT=/scratch/kp0374/wt/ngllib-agent-search-env
@@ -47,11 +49,35 @@ mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
 nvidia-cuda-mps-control -d && echo "[mps] daemon up" || echo "[mps] daemon FAILED (continuing without)"
 hostname; nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 
+# job-level memory (the node is co-tenanted, so `free` alone misleads): this
+# user's summed RSS, split runners / other, plus the job cgroup when readable
+CG=$(ls -d /sys/fs/cgroup/memory/slurm/uid_$(id -u)/job_${SLURM_JOB_ID} /sys/fs/cgroup/system.slice/slurmstepd.scope/job_${SLURM_JOB_ID} 2>/dev/null | head -1)
 ( while true; do
-    echo "MEM $(date +%T) host_used_gb=$(free -g | awk '/Mem:/{print $3}') gpu_mb=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | paste -sd/)"
+    cg=$(cat "$CG/memory.usage_in_bytes" "$CG/memory.current" 2>/dev/null | head -1)
+    echo "MEM $(date +%T) host_used_gb=$(free -g | awk '/Mem:/{print $3}') cgroup_gb=$(( ${cg:-0} >> 30 )) $(ps -u "$USER" -o rss=,args= | awk '{k=($0 ~ /ray::/)?"runner":"other"; r[k]+=$1; n[k]++} END{printf "runner_rss_gb=%d(n=%d) other_rss_gb=%d(n=%d)", r["runner"]/1048576, n["runner"], r["other"]/1048576, n["other"]}') gpu_mb=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | paste -sd/)"
     sleep 60
   done ) &
 MEMLOG=$!
+
+# PROFILE=1: py-spy samples of one env runner (all threads, then GIL holders
+# only), one of its fetch workers and the driver/learner, 12 and 45 min in.
+# py-spy is a standalone tool outside the venv (/scratch/kp0374/tools/pyspy).
+PROF=0
+if [ "${PROFILE:-0}" = 1 ]; then
+  SPY=/scratch/kp0374/tools/pyspy/bin/py-spy
+  ( for at in 720 2700; do
+      sleep $(( at - SECONDS > 0 ? at - SECONDS : 1 ))
+      R=$(pgrep -u "$USER" -f "ray::.*EnvRunner" | head -1); F=$(pgrep -P "$R" | head -1)
+      D=$(pgrep -u "$USER" -f "ngllib_agent.train" | head -1)
+      echo "PROFILE t=${at}s runner=$R fetch=$F driver=$D"
+      $SPY record -d 40 -r 50 -f raw -o "$CKPT/spy_runner_$at.txt" --pid "$R" >/dev/null 2>&1 || echo "PROFILE runner failed"
+      $SPY record -d 40 -r 50 -f raw --gil -o "$CKPT/spy_runner_gil_$at.txt" --pid "$R" >/dev/null 2>&1 || true
+      [ -n "$F" ] && { $SPY record -d 30 -r 50 -f raw -o "$CKPT/spy_fetch_$at.txt" --pid "$F" >/dev/null 2>&1 || true; }
+      $SPY record -d 150 -r 20 -f raw -o "$CKPT/spy_driver_$at.txt" --pid "$D" >/dev/null 2>&1 || true
+      echo "PROFILE t=${at}s done"
+    done ) &
+  PROF=$!
+fi
 
 train() {   # $1 = iterations (absolute, --resume continues from the checkpoint)
   $PY -m ngllib_agent.train --config configs/native_flip_search.yaml \
@@ -66,6 +92,6 @@ train "$ITERS"
 echo "=== [2/2] resume round trip: +2 iterations ==="
 train $((ITERS + 2))
 ls "$CKPT"; cat "$CKPT/meta.json" 2>/dev/null; echo
-kill $MEMLOG || true
+kill $MEMLOG $PROF 2>/dev/null || true
 echo quit | nvidia-cuda-mps-control || true
 echo "INFRA_DONE"
