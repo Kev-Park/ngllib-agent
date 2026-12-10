@@ -4,9 +4,10 @@ Shared by the sanity loop and the PPO smoke so both construct the env identicall
 Imports `ngllib` lazily -- only when actually building an env.
 
 `env.backend` selects the renderer: `chrome` (default; Playwright + Chromium,
-the deployment target) or `simulator` (CloudVolume + moderngl/EGL). The
-pre-seam spellings `browser` / `native` are read as the same two, so the run
-configs that produced existing checkpoints still build.
+the deployment target), `simulator` (CloudVolume + moderngl/EGL) or `viewer`
+(the proofreading viewer's engine, `ngllib.proofread.app`). The pre-seam
+spellings `browser` / `native` are read as the first two, so the run configs
+that produced existing checkpoints still build.
 """
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ from .wrappers import (
     ResilientStepWrapper,
 )
 
-BACKENDS = {"chrome": "chrome", "browser": "chrome", "simulator": "simulator", "native": "simulator"}
+BACKENDS = {"chrome": "chrome", "browser": "chrome", "simulator": "simulator", "native": "simulator",
+            "viewer": "viewer"}
 
 
 def dino_layout(ec, oc):
@@ -110,7 +112,7 @@ def build_env(cfg: dict[str, Any], first_episode_limit: int | None = None, frame
     backend = BACKENDS.get(str(ec.get("backend", "chrome")))
     if backend is None:
         raise ValueError(
-            f"env.backend must be chrome|simulator (or the older browser|native); "
+            f"env.backend must be chrome|simulator|viewer (or the older browser|native); "
             f"got {ec.get('backend')!r}")
     layout = dict(
         left_pane=ec.get("left_pane", False),
@@ -147,6 +149,20 @@ def build_env(cfg: dict[str, Any], first_episode_limit: int | None = None, frame
         renderer = SimulatorRenderer(**layout, **sim_kwargs)
         # The simulator has always defaulted to reset-ahead prefetch (its
         # warm work is a background fetch, free to start immediately).
+        env_kwargs = dict(reset_ahead=ec.get("reset_ahead", True))
+    elif backend == "viewer":
+        # The proofreading viewer's engine (ngllib.proofread.app) draws the
+        # observation: what a proofreader sees in the FlyWire-style viewer.
+        # env.viewer_dataset picks its dataset; env.viewer_wait=false returns
+        # frames as they load instead of complete ones. Set NGL_APP_CACHE_DIR
+        # so revisited places are read from disk, not the data servers.
+        from ngllib.proofread.app.renderer import ViewerRenderer
+
+        viewer_kwargs = dict(dataset=ec.get("viewer_dataset", "public"), wait=ec.get("viewer_wait", True))
+        for k in ("step_timeout", "reset_timeout", "coarse_meshes", "fetch_workers"):
+            if f"viewer_{k}" in ec:
+                viewer_kwargs[k] = ec[f"viewer_{k}"]
+        renderer = ViewerRenderer(**layout, **viewer_kwargs)
         env_kwargs = dict(reset_ahead=ec.get("reset_ahead", True))
     else:
         chrome_kwargs = dict(
