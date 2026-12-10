@@ -1,0 +1,33 @@
+#!/bin/bash
+#SBATCH --job-name=viewer-probe
+#SBATCH --partition=preempt
+#SBATCH --account=pni
+#SBATCH --qos=normal
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --gres=gpu:3090:1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=48G
+#SBATCH --time=00:40:00
+#SBATCH --exclude=sarekl15-3,sarekl15-6,sarekl16-4,sarekl15-8,sarekl16-2,sarekl15-5
+#
+# One production environment, random policy, per-step timing: the viewer
+# backend (waiting for complete views, then not waiting) and the simulator.
+# Submit with explicit -o/-e.
+set -u
+AGENT=${AGENT:-/scratch/kp0374/wt/ngllib-agent-viewer}
+NGLLIB=${NGLLIB:-/scratch/kp0374/wt/ngllib-proofreading}
+cd /scratch/kp0374/ngllib-agent
+export PYTHONUNBUFFERED=1
+export PYTHONPATH=$AGENT/src:$NGLLIB/src
+export NGL_APP_CACHE_DIR="${NGL_APP_CACHE_DIR:-/scratch/kp0374/viewer_cache/train}"
+CONFIG=${CONFIG:-$AGENT/configs/native_zmaxleft_v7.yaml}
+echo "[probe] $(hostname) agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
+run() {
+  echo "== probe $*"
+  .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" "$@" 2>&1 \
+    | grep -E "^RESULT|view incomplete|Error|Traceback|failed" | cut -c1-2600
+}
+run --backend viewer --steps ${STEPS:-400}
+run --backend viewer --steps ${STEPS:-400} --no-wait
+run --backend simulator --steps ${STEPS:-400}

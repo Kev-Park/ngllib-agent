@@ -1,0 +1,79 @@
+"""Step ONE production environment (every wrapper, DINO included) on a chosen
+backend with a random policy, and say where the time goes.
+
+    python scripts/probe_viewer_env.py --config configs/native_zmaxleft_v7.yaml --backend viewer
+
+For the viewer backend it also reports how long steps waited for the view to
+complete and what the incomplete ones were waiting for.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+
+import numpy as np
+
+from ngllib_agent.env_build import build_env, load_config
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--backend", default="viewer")
+    ap.add_argument("--steps", type=int, default=600)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--no-wait", action="store_true")
+    args = ap.parse_args()
+    cfg = load_config(args.config)
+    cfg["env"]["backend"] = args.backend
+    if args.no_wait:
+        cfg["env"]["viewer_wait"] = False
+    env = build_env(cfg)
+    env.action_space.seed(args.seed)
+    t0 = time.monotonic()
+    env.reset(seed=args.seed)
+    first_reset = time.monotonic() - t0
+    r = getattr(env.unwrapped, "_renderer", None)
+    step_ms, by_verb, resets, slow = [], {}, [], []
+    for i in range(args.steps):
+        a = env.action_space.sample()
+        t0 = time.perf_counter()
+        _, _, term, trunc, _ = env.step(a)
+        dt = (time.perf_counter() - t0) * 1000
+        step_ms.append(dt)
+        by_verb.setdefault(int(a[0]), []).append(dt)
+        if dt > 2000 and len(slow) < 12:
+            hv = getattr(r, "hv", None)
+            st = hv.viewer.state if hv is not None else {}
+            slow.append({"step": i, "verb": int(a[0]), "ms": round(dt),
+                         "position": [round(c) for c in st.get("position", [])],
+                         "xs": st.get("crossSectionScale"), "proj": st.get("projectionScale"),
+                         "segments": len(st.get("segments", []))})
+        if term or trunc:
+            t0 = time.monotonic()
+            env.reset()
+            resets.append(time.monotonic() - t0)
+    out = {
+        "backend": args.backend, "steps": len(step_ms), "first_reset_s": round(first_reset, 1),
+        "sps_stepping": round(1000 * len(step_ms) / sum(step_ms), 1),
+        "step_ms": {"median": round(float(np.median(step_ms)), 1), "mean": round(float(np.mean(step_ms)), 1),
+                    "p90": round(float(np.percentile(step_ms, 90)), 1), "p99": round(float(np.percentile(step_ms, 99)), 1),
+                    "max": round(float(np.max(step_ms)))},
+        "by_verb_mean_ms": {k: round(float(np.mean(v)), 1) for k, v in sorted(by_verb.items())},
+        "by_verb_n": {k: len(v) for k, v in sorted(by_verb.items())},
+        "resets": len(resets), "reset_s_median": round(float(np.median(resets)), 2) if resets else None,
+        "timeouts": getattr(r, "timeouts", None), "timeout_kinds": getattr(r, "timeout_kinds", None),
+        "wait_s_per_step": round(getattr(r, "wait_seconds", 0.0) / len(step_ms), 3) if r is not None else None,
+        "slow_steps": slow,
+    }
+    hv = getattr(r, "hv", None)
+    if hv is not None:
+        out["engine_s"] = {k: round(v, 1) for k, v in hv.seconds.items()}
+    print("RESULT " + json.dumps(out))
+    env.close()
+
+
+if __name__ == "__main__":
+    main()
