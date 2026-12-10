@@ -5,7 +5,7 @@
 #SBATCH --qos=normal
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:3090:1
+#SBATCH --gres=gpu:3090:4
 #SBATCH --cpus-per-task=48
 #SBATCH --mem=300G
 #SBATCH --time=01:30:00
@@ -14,7 +14,9 @@
 # Real RLlib PPO for a short window on one node, on the proofreading VIEWER
 # engine (env.backend=viewer: what a proofreader sees) or, for the baseline,
 # the simulator -- same production config, same topology, so the per-iteration
-# sps differ by the backend alone. A throughput test, not an experiment: no
+# sps differ by the backend alone. The viewer returns frames as they load
+# (env.viewer_wait=false, the simulator's 2D-pane semantics) unless EXTRA
+# says otherwise, e.g. EXTRA="--set env.viewer_wait=true --set env.viewer_step_timeout=0.1". A throughput test, not an experiment: no
 # wandb, no checkpoints worth keeping. Submit with explicit -o/-e, e.g.
 #   sbatch -o slurm_outputs/viewer-train-%j.out -e slurm_outputs/viewer-train-%j.out \
 #     --export=ALL,BACKEND=viewer scripts/bench_viewer_train.slurm
@@ -32,7 +34,7 @@ CONFIG=${CONFIG:-$AGENT/configs/native_zmaxleft_v7.yaml}
 RUNNERS=${RUNNERS:-8}
 ENVS=${ENVS:-4}
 BATCH=${BATCH:-8000}
-GPU_PER_RUNNER=${GPU_PER_RUNNER:-0.1}
+GPU_PER_RUNNER=${GPU_PER_RUNNER:-0.5}     # 2 runners per GPU; 8 runners + the learner on ONE 3090 ran out of memory
 CPUS_PER_RUNNER=${CPUS_PER_RUNNER:-4}
 ITERS=${ITERS:-12}
 RUN=${RUN:-viewer-train-$BACKEND-${SLURM_JOB_ID}}
@@ -43,17 +45,16 @@ export NGL_NATIVE_FETCH_WORKERS="${NGL_NATIVE_FETCH_WORKERS:-2}"
 export NGL_NATIVE_MESH_LRU_MB="${NGL_NATIVE_MESH_LRU_MB:-128}"
 export NGL_NATIVE_CHUNK_LRU_MB="${NGL_NATIVE_CHUNK_LRU_MB:-256}"
 export NGL_NATIVE_VAO_LRU_MB="${NGL_NATIVE_VAO_LRU_MB:-256}"
-# The viewer's disk cache: places seen before cost no request. Kept between
-# jobs (that is its point); remove the directory to start cold.
-export NGL_APP_CACHE_DIR="${NGL_APP_CACHE_DIR:-/scratch/kp0374/viewer_cache/train}"
-mkdir -p "$NGL_APP_CACHE_DIR"
+# The viewer's disk cache is OFF unless NGL_APP_CACHE_DIR is exported: this
+# task's bank of neurons is far larger than a run revisits (42 GB written in
+# an hour for almost no hits). It pays where episodes return to a small set
+# of places.
 
 echo "[viewer-train] node=$(hostname) backend=$BACKEND config=$CONFIG runners=$RUNNERS envs=$ENVS batch=$BATCH iters=$ITERS"
 echo "[viewer-train] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
-echo "[viewer-train] cache before: $(du -sh $NGL_APP_CACHE_DIR | cut -f1)"
 
 .venv/bin/python -m ngllib_agent.train \
-  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:-} \
+  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false} \
   --run-name "$RUN" --checkpoint-dir "$CKPT" \
   --no-spawn-curriculum --learner-gpu \
   --num-env-runners "$RUNNERS" --num-envs-per-env-runner "$ENVS" \
@@ -62,5 +63,5 @@ echo "[viewer-train] cache before: $(du -sh $NGL_APP_CACHE_DIR | cut -f1)"
   --iters "$ITERS" --train-batch-size "$BATCH" \
   --checkpoint-every 999999 --no-degraded-exit \
   --wandb-mode disabled 2>&1 | grep -v -E "UserWarning|placeholder|libEGL|pci id"
-echo "[viewer-train] exit ${PIPESTATUS[0]}; cache after: $(du -sh $NGL_APP_CACHE_DIR | cut -f1)"
+echo "[viewer-train] exit ${PIPESTATUS[0]}"
 rm -rf "$CKPT"

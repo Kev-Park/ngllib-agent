@@ -20,7 +20,8 @@ NGLLIB=${NGLLIB:-/scratch/kp0374/wt/ngllib-proofreading}
 cd /scratch/kp0374/ngllib-agent
 export PYTHONUNBUFFERED=1
 export PYTHONPATH=$AGENT/src:$NGLLIB/src
-export NGL_APP_CACHE_DIR="${NGL_APP_CACHE_DIR:-/scratch/kp0374/viewer_cache/train}"
+# No disk cache by default: the task's bank of neurons is far larger than
+# any run revisits (42 GB written in an hour for almost no hits).
 CONFIG=${CONFIG:-$AGENT/configs/native_zmaxleft_v7.yaml}
 echo "[probe] $(hostname) agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
 run() {
@@ -28,6 +29,7 @@ run() {
   .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" "$@" 2>&1 \
     | grep -E "^RESULT|view incomplete|Error|Traceback|failed" | cut -c1-2600
 }
-run --backend viewer --steps ${STEPS:-400}
-run --backend viewer --steps ${STEPS:-400} --no-wait
-run --backend simulator --steps ${STEPS:-400}
+run --backend viewer --steps ${STEPS:-1200} --no-wait
+run --backend viewer --steps ${STEPS:-1200} --step-timeout 0.05
+run --backend viewer --steps ${STEPS:-1200} --step-timeout 0.2
+run --backend simulator --steps ${STEPS:-1200}

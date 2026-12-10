@@ -25,11 +25,14 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=600)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-wait", action="store_true")
+    ap.add_argument("--step-timeout", type=float, default=None, help="viewer: wait at most this long per step")
     args = ap.parse_args()
     cfg = load_config(args.config)
     cfg["env"]["backend"] = args.backend
     if args.no_wait:
         cfg["env"]["viewer_wait"] = False
+    if args.step_timeout is not None:
+        cfg["env"]["viewer_step_timeout"] = args.step_timeout
     env = build_env(cfg)
     env.action_space.seed(args.seed)
     t0 = time.monotonic()
@@ -65,6 +68,8 @@ def main() -> None:
         "by_verb_n": {k: len(v) for k, v in sorted(by_verb.items())},
         "resets": len(resets), "reset_s_median": round(float(np.median(resets)), 2) if resets else None,
         "timeouts": getattr(r, "timeouts", None), "timeout_kinds": getattr(r, "timeout_kinds", None),
+        "incomplete_fraction": round(r.incomplete / max(1, r.observations), 3) if hasattr(r, "incomplete") else None,
+        "reset_s_max": round(float(np.max(resets)), 2) if resets else None,
         "wait_s_per_step": round(getattr(r, "wait_seconds", 0.0) / len(step_ms), 3) if r is not None else None,
         "slow_steps": slow,
     }
