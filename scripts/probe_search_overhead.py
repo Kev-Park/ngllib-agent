@@ -5,8 +5,9 @@ Measures, on the real bank (CPU only, light -- login node is fine):
      pairs dict): load time and RSS growth -- one copy per fetch worker and
      per runner's pick EMTiles;
   2. the agent's targets (site table + KD-tree): load/build time, RSS, query cost;
-  3. per label tile at the default pane (450x433 at 16 nm) over real sites:
-     read m783 (always), read m630 (flip only), compose_flip, compose_pairs.
+  3. per label tile at the default pane (450x433 at 16 nm), centred on real
+     sites and 10 um off them: EMTiles._labels with the flip vs without it,
+     compose_pairs alone, and how often the old snapshot had to be read.
 
     PYTHONPATH=<ngllib>/src:src python scripts/probe_search_overhead.py --bank <local_bank> --n 20
 """
@@ -42,7 +43,7 @@ def main():
     args = ap.parse_args()
     table = f"{args.bank}/{args.phase}_gated.npz"
 
-    from ngllib.simulator.em import compose_flip, compose_pairs, load_flip_pairs, load_flip_table
+    from ngllib.simulator.em import compose_pairs, load_flip_pairs, load_flip_table
     with np.load(table) as z:
         print("TABLE", os.path.getsize(table) >> 20, "MB on disk;",
               {k: int(z[k].size) for k in z.files}, flush=True)
@@ -76,27 +77,33 @@ def main():
                              flip_seg_url="precomputed://gs://flywire_v141_m630", flip_table=table)
     em = EMTiles(Source(ds))
     nx, ny = 450, 433
+    plain = EMTiles(Source(dataclasses.replace(ds, flip_seg_url=None, flip_table=None)))
     rows = sites.sample(n=min(args.n, len(sites)), random_state=0)
-    tt = {"read_m783": [], "read_m630": [], "compose_flip": [], "compose_pairs": [], "n_uniq": []}
-    for i, s in enumerate(rows.itertuples()):
-        c = np.asarray(json.loads(s.points_nm), float).reshape(-1, 3).mean(0)
-        sl = np.s_[int(c[0] / 16) - nx // 2:int(c[0] / 16) + nx // 2,
-                   int(c[1] / 16) - ny // 2:int(c[1] / 16) + ny // 2, int(c[2] / 40):int(c[2] / 40) + 1]
-        vol = em._seg_vol(16.0)
-        new, a = timed(em._read, vol, sl)
-        old, b = timed(em._read, em._seg_vol(16.0, "flip"), sl)
-        _, cf = timed(compose_flip, new, old, flip, allow, vol.mip == 0)
-        _, cp = timed(compose_pairs, new, old, pairs)
-        if i:   # first site warms the handles (info files, first chunks)
-            tt["read_m783"].append(a); tt["read_m630"].append(b)
-            tt["compose_flip"].append(cf); tt["compose_pairs"].append(cp)
-            tt["n_uniq"].append(len(np.unique(np.stack([old.ravel(), new.ravel()], 1), axis=0)))
-    print("TILE ms (median / p90 over cold sites):", {k: (round(float(np.median(v)) * (1 if k == "n_uniq" else 1e3), 1),
-          round(float(np.percentile(v, 90)) * (1 if k == "n_uniq" else 1e3), 1)) for k, v in tt.items()}, flush=True)
-    # warm repeat: the same tile again (chunk LRU hit) -- the per-step steady state
-    t = time.perf_counter(); new = em._read(vol, sl); a = time.perf_counter() - t
-    t = time.perf_counter(); old = em._read(em._seg_vol(16.0, "flip"), sl); b = time.perf_counter() - t
-    print(f"TILE warm ms: read_m783 {a * 1e3:.1f} read_m630 {b * 1e3:.1f}", flush=True)
+    rng = np.random.default_rng(0)
+    for where, off_nm in (("AT_SITE", 0.0), ("10UM_OFF", 10_000.0)):
+        tt = {"labels_flip": [], "labels_plain": [], "compose_pairs": []}
+        old_reads = 0
+        for i, s in enumerate(rows.itertuples()):
+            v = rng.normal(size=3); v[2] = 0
+            c = np.array([s.cx, s.cy, s.cz]) + off_nm * v / np.linalg.norm(v)
+            sl = np.s_[int(c[0] / 16) - nx // 2:int(c[0] / 16) + nx // 2,
+                       int(c[1] / 16) - ny // 2:int(c[1] / 16) + ny // 2, int(c[2] / 40):int(c[2] / 40) + 1]
+            seen = []
+            orig = em._seg_vol
+            em._seg_vol = lambda t, which="seg": (seen.append(which), orig(t, which))[1]
+            _, a = timed(em._labels, 16.0, sl)
+            em._seg_vol = orig
+            (new, _), b = timed(plain._labels, 16.0, sl)
+            old = em._read(em._seg_vol(16.0, "flip"), sl)
+            _, cp = timed(compose_pairs, new, old, pairs)
+            if i:   # first site warms the handles (info files, first chunks)
+                tt["labels_flip"].append(a); tt["labels_plain"].append(b); tt["compose_pairs"].append(cp)
+                old_reads += "flip" in seen
+        print(f"TILE {where} ms median/p90 (cold chunks):",
+              {k: (round(float(np.median(v)) * 1e3, 1), round(float(np.percentile(v, 90)) * 1e3, 1))
+               for k, v in tt.items()}, f"old snapshot read on {old_reads}/{len(rows) - 1} tiles", flush=True)
+        _, a = timed(em._labels, 16.0, sl); _, b = timed(plain._labels, 16.0, sl)
+        print(f"TILE {where} warm ms: flip {a * 1e3:.1f} plain {b * 1e3:.1f}", flush=True)
     print(f"RSS end {rss_mb():.0f} MB", flush=True)
     print("PROBE_DONE", flush=True)
 
