@@ -13,8 +13,9 @@
 #SBATCH --output=/scratch/kp0374/wt/ngllib-agent-search-env/slurm_outputs/flip-search-infra-%j.out
 
 # Error-search INFRA test at the production topology (NOT a training run, no
-# policy-performance goal): the zmax-left v6 layout (24 runners x 2 envs over
-# 4 GPUs, MPS, CUDA graphs, GPU learner, batch 16000) on the TRAIN-phase
+# policy-performance goal): 24 runners x 2 envs packed 8 per GPU on GPUs 0-2,
+# the learner alone on GPU 3 (sharing GPU 0 with 6 runners OOM'd, job 1113233),
+# MPS, CUDA graphs, batch 16000, on the TRAIN-phase
 # v630-exact bank, a few iterations, with a checkpoint + --resume round trip.
 # A 60 s host/GPU memory log runs alongside. Copied from
 # native/r_train_zmaxleft_v6.slurm; runs the search-env worktrees of BOTH repos
@@ -82,10 +83,10 @@ fi
 train() {   # $1 = iterations (absolute, --resume continues from the checkpoint)
   $PY -m ngllib_agent.train --config configs/native_flip_search.yaml \
     --run-name "$RUN" --num-env-runners 24 --num-envs-per-env-runner 2 \
-    --num-gpus-per-env-runner 0.166 --vector threads --sample-timeout-s 600 \
+    --num-gpus-per-env-runner 0.125 --vector threads --sample-timeout-s 600 \
     --iters "$1" --train-batch-size 16000 \
     --checkpoint-dir "$CKPT" --checkpoint-every 2 \
-    --wandb-mode disabled --learner-gpu --resume ${EXTRA_SETS:-}
+    --wandb-mode disabled --learner-gpu --learner-gpu-idx 3 --resume ${EXTRA_SETS:-}
 }
 echo "=== [1/2] fresh: $ITERS iterations ==="
 train "$ITERS"
