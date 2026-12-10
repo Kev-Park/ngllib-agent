@@ -69,6 +69,8 @@ def main() -> None:
         "resets": len(resets), "reset_s_median": round(float(np.median(resets)), 2) if resets else None,
         "timeouts": getattr(r, "timeouts", None), "timeout_kinds": getattr(r, "timeout_kinds", None),
         "incomplete_fraction": round(r.incomplete / max(1, r.observations), 3) if hasattr(r, "incomplete") else None,
+        "wait_ms_per_step_by_kind": {k: round(1000 * v / len(step_ms), 1) for k, v in sorted(r.wait_by_kind.items())}
+        if hasattr(r, "wait_by_kind") else None,
         "reset_s_max": round(float(np.max(resets)), 2) if resets else None,
         "wait_s_per_step": round(getattr(r, "wait_seconds", 0.0) / len(step_ms), 3) if r is not None else None,
         "slow_steps": slow,

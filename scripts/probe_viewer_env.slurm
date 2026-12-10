@@ -29,6 +29,10 @@ run() {
   .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" "$@" 2>&1 \
     | grep -E "^RESULT|view incomplete|Error|Traceback|failed" | cut -c1-2600
 }
+if [ -n "${FULL_WAIT:-}" ]; then      # how long a complete view takes, by action and by kind of data
+  run --backend viewer --steps ${STEPS:-200}
+  exit 0
+fi
 run --backend viewer --steps ${STEPS:-1200} --no-wait
 run --backend viewer --steps ${STEPS:-1200} --step-timeout 0.05
 run --backend viewer --steps ${STEPS:-1200} --step-timeout 0.2
