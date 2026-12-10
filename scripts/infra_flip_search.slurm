@@ -19,6 +19,7 @@
 # native/r_train_zmaxleft_v6.slurm; runs the search-env worktrees of BOTH repos
 # ahead of the production venv's editable main installs.
 #   sbatch scripts/infra_flip_search.slurm [iters]
+#   no-flip control (bank overhead A/B): --export=ALL,EXTRA_SETS="--set env.flip=null"
 set -eu
 WT=/scratch/kp0374/wt/ngllib-agent-search-env
 NG=/scratch/kp0374/wt/ngllib-search-env
@@ -58,7 +59,7 @@ train() {   # $1 = iterations (absolute, --resume continues from the checkpoint)
     --num-gpus-per-env-runner 0.166 --vector threads --sample-timeout-s 600 \
     --iters "$1" --train-batch-size 16000 \
     --checkpoint-dir "$CKPT" --checkpoint-every 2 \
-    --wandb-mode disabled --learner-gpu --resume
+    --wandb-mode disabled --learner-gpu --resume ${EXTRA_SETS:-}
 }
 echo "=== [1/2] fresh: $ITERS iterations ==="
 train "$ITERS"
