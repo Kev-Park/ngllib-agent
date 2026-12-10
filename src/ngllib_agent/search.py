@@ -53,6 +53,7 @@ def load_targets(sites_path: str, gate_path: str, phase: str):
             q = np.asarray(json.loads(p), float).reshape(-1, 3)
             pts.append(q); owner += [i] * len(q)
         pts = np.concatenate(pts) if pts else np.zeros((0, 3))
+        sites = sites.drop(columns="points_nm")      # parsed above; the strings are per-process dead weight
         _TARGETS[key] = (sites, pts, np.asarray(owner, int))
     return _TARGETS[key]
 
