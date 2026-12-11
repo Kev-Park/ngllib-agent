@@ -107,13 +107,20 @@ if [ "${PROFILE:-0}" = 1 ]; then
   PROF=$!
 fi
 
+# KILL_AT=<seconds>: kill -9 one env runner then (runner-loss drill: the iteration
+# that loses it must stay ONE sampling round -- steps ~ (N-1)/N of the batch, not 2x)
+if [ -n "${KILL_AT:-}" ]; then
+  ( sleep "$KILL_AT"; R=$(pgrep -u "$USER" -f "ray::.*EnvRunner" | tail -1)
+    echo "DRILL killing env runner pid=$R at ${KILL_AT}s"; kill -9 "$R" ) &
+fi
+
 train() {   # $1 = iterations (absolute, --resume continues from the checkpoint)
   $PY -m ngllib_agent.train --config configs/native_flip_search.yaml \
     --run-name "$RUN" --num-env-runners "$RUNNERS" --num-envs-per-env-runner 2 \
     --num-gpus-per-env-runner "$GPU_FRAC" --vector threads --sample-timeout-s 600 \
     --iters "$1" --train-batch-size "$BATCH" \
     --checkpoint-dir "$CKPT" --checkpoint-every 2 \
-    --wandb-mode disabled --learner-gpu --learner-gpu-idx "$LEARNER_IDX" --resume ${EXTRA_SETS:-}
+    --wandb-mode disabled --learner-gpu --learner-gpu-idx "$LEARNER_IDX" --runner-loss-slack "${SLACK:-2}" --resume ${EXTRA_SETS:-}
 }
 echo "=== [1/2] fresh: $ITERS iterations ==="
 train "$ITERS"

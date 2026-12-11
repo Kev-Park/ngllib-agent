@@ -71,6 +71,16 @@ def build_argparser() -> argparse.ArgumentParser:
                     help="Run the (driver-local) learner's update on the GPU "
                          "instead of CPU — halves the synchronous PPO cycle "
                          "when sampling is fast (native renderer).")
+    ap.add_argument("--runner-loss-slack", type=int, default=0,
+                    help="Env runners that may drop out of a sampling round without RLlib "
+                         "sampling a SECOND round. A round returns fragment x envs per live "
+                         "runner; one runner short of --train-batch-size and RLlib samples "
+                         "everyone again, so the learner gets ~2x the batch (job 1117579: one "
+                         "runner died at startup -> 23 GB on the learner's 24 GB card -> OOM). "
+                         "With slack K the per-runner fragment stays sized for the full batch "
+                         "and RLlib's threshold drops to (N-K)/N of it: a normal round is "
+                         "unchanged, and K lost runners still close it. Keep K/N under 10% "
+                         "(RLlib rejects a larger fragment/batch mismatch).")
     ap.add_argument("--learner-gpu-idx", type=int, default=0,
                     help="Which visible GPU the driver-local learner uses (with --learner-gpu). "
                          "Ray does not reserve a GPU for it: at index 0 it shares the first "
@@ -216,6 +226,15 @@ def main(argv=None) -> int:
     fragment = args.rollout_fragment_length
     if fragment == 'auto':
         fragment = pc.get('rollout_fragment_length', fragment)
+    if args.runner_loss_slack:
+        n, per = args.num_env_runners, args.num_envs_per_env_runner
+        if not 0 < args.runner_loss_slack < n:
+            raise SystemExit("--runner-loss-slack must be below --num-env-runners")
+        if fragment == 'auto':          # what RLlib's auto gives for the FULL batch
+            fragment = -(-train_batch // (n * per))
+        train_batch = int(fragment) * per * (n - args.runner_loss_slack)
+        print(f"MARK runner_loss_slack={args.runner_loss_slack} fragment={fragment} "
+              f"round={int(fragment) * per * n} threshold={train_batch}", flush=True)
     ckpt_dir = args.checkpoint_dir or os.path.join("checkpoints", args.run_name)
     from .data import resolve_task_config
     if args.allow_data_change:
