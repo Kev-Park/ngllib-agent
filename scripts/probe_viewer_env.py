@@ -80,8 +80,12 @@ def main() -> None:
     env = build_env(cfg)
     env.action_space.seed(args.seed)
     t0 = time.monotonic()
-    env.reset(seed=args.seed)
+    _, info = env.reset(seed=args.seed)
     first_reset = time.monotonic() - t0
+    prev = info.get("json_state")
+    effects: dict = {}                       # what each kind of action DID to the viewer state
+    names = {0: "move_to", 1: "rotate", 2: "zoom3d", 3: "select", 4: "zoom2d"}
+    grid_cols = int(cfg["action"]["grid_cols"])
     r = getattr(env.unwrapped, "_renderer", None)
     step_ms, by_verb, resets, slow = [], {}, [], []
     sim_loading = sim_obs = 0
@@ -91,8 +95,27 @@ def main() -> None:
         if args.min_step_s:
             time.sleep(max(0.0, args.min_step_s - (time.perf_counter() - last)))
         last = t0 = time.perf_counter()
-        _, _, term, trunc, _ = env.step(a)
+        _, _, term, trunc, info = env.step(a)
         dt = (time.perf_counter() - t0) * 1000
+        cur = info.get("json_state")
+        if prev is not None and cur is not None:
+            verb = int(a[0])
+            key = names.get(verb, str(verb))
+            if verb in (0, 3):                # which pane the click landed in
+                key += "@section" if (int(a[1]) % grid_cols) < grid_cols // 2 else "@3d"
+            e = effects.setdefault(key, {"n": 0, "moved": 0, "abs_dz": 0.0, "abs_dxy": 0.0, "selection_changed": 0,
+                                         "added": 0, "hidden": 0})
+            p0, p1 = np.asarray(prev["position"], float), np.asarray(cur["position"], float)
+            d = p1 - p0
+            vis = lambda st: {s for s in map(str, st.get("segments", [])) if not s.startswith("!")}   # noqa: E731
+            e["n"] += 1
+            e["moved"] += bool(np.abs(d).max() > 1e-6)
+            e["abs_dz"] += abs(float(d[2]))
+            e["abs_dxy"] += float(np.hypot(d[0], d[1]))
+            e["selection_changed"] += list(map(str, prev.get("segments", []))) != list(map(str, cur.get("segments", [])))
+            e["added"] += len(vis(cur) - vis(prev))
+            e["hidden"] += len(vis(prev) - vis(cur))
+        prev = cur
         if hasattr(r, "_pending"):          # the simulator: a 2D fetch or a mesh still in flight behind this frame
             sim_obs += 1
             sim_loading += bool(r._pending is not None or getattr(r, "_coarse_pending", None) is not None
@@ -108,7 +131,8 @@ def main() -> None:
                          "segments": len(st.get("segments", []))})
         if term or trunc:
             t0 = time.monotonic()
-            env.reset()
+            _, info = env.reset()
+            prev = info.get("json_state")
             resets.append(time.monotonic() - t0)
         if args.tracemalloc and i + 1 == max(1, args.steps // 5):
             snap0 = tracemalloc.take_snapshot()
@@ -132,6 +156,11 @@ def main() -> None:
         "resets": len(resets), "reset_s_median": round(float(np.median(resets)), 2) if resets else None,
         "timeouts": getattr(r, "timeouts", None), "timeout_kinds": getattr(r, "timeout_kinds", None),
         "min_step_s": args.min_step_s,
+        "effects": {k: {"n": e["n"], "moved": round(e["moved"] / e["n"], 3),
+                        "mean_abs_dz": round(e["abs_dz"] / e["n"], 1), "mean_abs_dxy": round(e["abs_dxy"] / e["n"], 1),
+                        "selection_changed": round(e["selection_changed"] / e["n"], 3),
+                        "added": round(e["added"] / e["n"], 3), "hidden": round(e["hidden"] / e["n"], 3)}
+                    for k, e in sorted(effects.items())},
         "incomplete_fraction": (round(r.incomplete / max(1, r.observations), 3) if hasattr(r, "incomplete")
                                 else round(sim_loading / max(1, sim_obs), 3) if sim_obs else None),
         "incomplete_kinds": ({k: round(c / max(1, r.observations), 3) for k, c in sorted(r.incomplete_kinds.items())}
