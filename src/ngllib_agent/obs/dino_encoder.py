@@ -24,6 +24,8 @@ anywhere in the path.
 from __future__ import annotations
 
 import numpy as np
+import threading
+
 import torch
 import torch.nn.functional as F
 
@@ -49,6 +51,13 @@ class DinoEncoder:
         # still run identically, so training sps then measures the render+env
         # pipeline capacity with DINO removed.
         self._noop = bool(use_noop)
+        # One encoder serves every env thread of a runner (ThreadedVectorEnv
+        # steps them concurrently). An encode is not re-entrant: the CUDA-graph
+        # path feeds ONE static input buffer and returns ONE static output
+        # buffer, so two overlapping encodes hand an env the features of
+        # another env's frame, and any GPU work during a capture aborts it
+        # ("operation not permitted when stream is capturing").
+        self._lock = threading.Lock()
         self.model = torch.hub.load(repo, model_name, trust_repo=True)
         self.model.eval()
         for p in self.model.parameters():
@@ -116,18 +125,19 @@ class DinoEncoder:
             pt = (np.zeros((b, self.patch_grid, self.patch_grid, self.patch_dim), np.float16)
                   if self.patch_dim else None)
             return cls, pt
-        out = self._encode_graph(images) if self._use_graph else None
-        if out is None:
-            batch = self._to_model_batch(torch.from_numpy(np.stack(images)).to(
-                self.device, non_blocking=True))
-            out = self._forward(batch)
-        cls, pt = out
-        cls = cls.detach().cpu().numpy().astype(np.float32)
-        if pt is not None:
-            g = self.patch_grid
-            # fp16 on the wire (runner -> learner through Ray); the policy
-            # casts up. Halves the dominant obs cost (~400 KB/pane/step).
-            pt = pt.detach().to(torch.float16).cpu().numpy().reshape(b, g, g, self.patch_dim)
+        with self._lock:      # through the copy off the device: the output buffer is shared too
+            out = self._encode_graph(images) if self._use_graph else None
+            if out is None:
+                batch = self._to_model_batch(torch.from_numpy(np.stack(images)).to(
+                    self.device, non_blocking=True))
+                out = self._forward(batch)
+            cls, pt = out
+            cls = cls.detach().cpu().numpy().astype(np.float32)
+            if pt is not None:
+                g = self.patch_grid
+                # fp16 on the wire (runner -> learner through Ray); the policy
+                # casts up. Halves the dominant obs cost (~400 KB/pane/step).
+                pt = pt.detach().to(torch.float16).cpu().numpy().reshape(b, g, g, self.patch_dim)
         return cls, pt
 
     def _to_model_batch(self, dev_u8: torch.Tensor) -> torch.Tensor:
