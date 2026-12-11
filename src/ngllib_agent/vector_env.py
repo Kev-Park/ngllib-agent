@@ -27,6 +27,8 @@ from gymnasium.vector import AutoresetMode
 from gymnasium.vector.sync_vector_env import SyncVectorEnv
 from gymnasium.vector.utils import concatenate, iterate
 
+from . import memlog
+
 
 class ThreadedVectorEnv(SyncVectorEnv):
     def __init__(
@@ -150,6 +152,7 @@ class ThreadedVectorEnv(SyncVectorEnv):
             self.single_observation_space, self._env_obs, self._observations
         )
         self._autoreset_envs = np.logical_or(self._terminations, self._truncations)
+        memlog.tick(self.envs)
 
         return (
             deepcopy(self._observations) if self.copy else self._observations,
