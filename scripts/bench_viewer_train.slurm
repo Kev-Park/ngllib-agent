@@ -5,7 +5,7 @@
 #SBATCH --qos=normal
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:3090:4
+#SBATCH --gres=gpu:3090:5
 #SBATCH --cpus-per-task=48
 #SBATCH --mem=300G
 #SBATCH --time=01:30:00
@@ -34,7 +34,10 @@ CONFIG=${CONFIG:-$AGENT/configs/native_zmaxleft_v7.yaml}
 RUNNERS=${RUNNERS:-8}
 ENVS=${ENVS:-4}
 BATCH=${BATCH:-8000}
-GPU_PER_RUNNER=${GPU_PER_RUNNER:-0.5}     # 2 runners per GPU; 8 runners + the learner on ONE 3090 ran out of memory
+# 5 GPUs: Ray packs the 8 runners two per GPU onto the first four and the
+# learner takes the fifth (--learner-gpu-index 4). Sharing GPU 0 ran it out of
+# memory on BOTH backends (learner ~12 GB + two runners at 4-5 GB each).
+GPU_PER_RUNNER=${GPU_PER_RUNNER:-0.5}
 CPUS_PER_RUNNER=${CPUS_PER_RUNNER:-4}
 ITERS=${ITERS:-12}
 RUN=${RUN:-viewer-train-$BACKEND-${SLURM_JOB_ID}}
@@ -63,7 +66,7 @@ echo "[viewer-train] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $
 .venv/bin/python -m ngllib_agent.train \
   --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false --set env.viewer_prefetch_edits=false} \
   --run-name "$RUN" --checkpoint-dir "$CKPT" \
-  --no-spawn-curriculum --learner-gpu \
+  --no-spawn-curriculum --learner-gpu --learner-gpu-index ${LEARNER_GPU_INDEX:-4} \
   --num-env-runners "$RUNNERS" --num-envs-per-env-runner "$ENVS" \
   --num-gpus-per-env-runner "$GPU_PER_RUNNER" --num-cpus-per-env-runner "$CPUS_PER_RUNNER" \
   --vector threads \
