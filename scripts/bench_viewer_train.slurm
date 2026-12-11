@@ -45,12 +45,13 @@ export NGL_NATIVE_FETCH_WORKERS="${NGL_NATIVE_FETCH_WORKERS:-2}"
 export NGL_NATIVE_MESH_LRU_MB="${NGL_NATIVE_MESH_LRU_MB:-128}"
 export NGL_NATIVE_CHUNK_LRU_MB="${NGL_NATIVE_CHUNK_LRU_MB:-256}"
 export NGL_NATIVE_VAO_LRU_MB="${NGL_NATIVE_VAO_LRU_MB:-256}"
-# The viewer keeps this budget PER ENVIRONMENT (each has its own GL context).
-# Measured on this job, 8 runners x 4 envs over 4 GPUs: at 256 MB (8 mesh
-# slots) three runs of four completed and one ran the learner's GPU out of
-# memory (1113376); at 64 MB (2 slots) memory was safe but the task's many
-# selected segments evicted each other -- meshes were loading in ~90% of
-# frames and training was ~25% slower (1113406). Left at 256.
+if [ "$BACKEND" = viewer ]; then
+  # The mesh budget only sets the number of mesh SLOTS (32 MB nominal each;
+  # the viewer's meshes are the coarse level, a few MB). This task keeps up
+  # to ~20 segments selected: at 256 MB (8 slots) they evicted each other
+  # and were reloading in 52-67% of frames; at 64 MB (2 slots) in ~90%.
+  export NGL_NATIVE_VAO_LRU_MB="${VIEWER_VAO_LRU_MB:-1024}"
+fi
 # The viewer's disk cache is OFF unless NGL_APP_CACHE_DIR is exported: this
 # task's bank of neurons is far larger than a run revisits (42 GB written in
 # an hour for almost no hits). It pays where episodes return to a small set
@@ -60,7 +61,7 @@ echo "[viewer-train] node=$(hostname) backend=$BACKEND config=$CONFIG runners=$R
 echo "[viewer-train] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
 
 .venv/bin/python -m ngllib_agent.train \
-  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false} \
+  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false --set env.viewer_prefetch_edits=false} \
   --run-name "$RUN" --checkpoint-dir "$CKPT" \
   --no-spawn-curriculum --learner-gpu \
   --num-env-runners "$RUNNERS" --num-envs-per-env-runner "$ENVS" \
@@ -70,4 +71,5 @@ echo "[viewer-train] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $
   --checkpoint-every 999999 --no-degraded-exit \
   --wandb-mode disabled 2>&1 | grep -v -E "UserWarning|placeholder|libEGL|pci id"
 echo "[viewer-train] exit ${PIPESTATUS[0]}"
+nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader | sed 's/^/[viewer-train] gpu at exit: /'
 rm -rf "$CKPT"
