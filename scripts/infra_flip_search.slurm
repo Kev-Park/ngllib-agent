@@ -49,11 +49,12 @@ export NGL_NATIVE_MESH_LRU_MB=128
 # worker holds twice the label handles. Half-scale 1 h soaks on spock (7938323 vs
 # 7938918): 229 -> 188 GB at the same step count, sps unchanged (236 vs 232).
 export NGL_NATIVE_CHUNK_LRU_MB=${CHUNK_LRU_MB:-96}
-export NGL_NATIVE_VAO_LRU_MB=128
-export NGL_NATIVE_MESH_PREFETCH=4
+export NGL_NATIVE_VAO_LRU_MB=${VAO_LRU_MB:-128}       # /32 = GPU mesh slots per env
+export NGL_NATIVE_MESH_PREFETCH=${MESH_PREFETCH:-4}
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # MEMSTAT=<seconds>: per-runner memory breakdown lines (ngllib_agent/memlog.py)
-[ -n "${MEMSTAT:-}" ] && export NGL_MEM_LOG_S=$MEMSTAT
+# (Ray folds worker lines that differ only in numbers: dedup off so every runner shows)
+[ -n "${MEMSTAT:-}" ] && export NGL_MEM_LOG_S=$MEMSTAT RAY_DEDUP_LOGS=0
 export NGL_DINO_CAPTURE_LOCK=/tmp/ngl_dino_cudagraph-${SLURM_JOB_ID}.lock
 export CURRICULUM_PROGRESS_FILE="$CKPT/meta.json"
 export CUDA_MPS_PIPE_DIRECTORY=/tmp/nvidia-mps-${SLURM_JOB_ID}
