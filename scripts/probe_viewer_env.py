@@ -44,6 +44,7 @@ def main() -> None:
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("--step-timeout", type=float, default=None, help="viewer: wait at most this long per step")
     ap.add_argument("--rss-every", type=int, default=0, help="print process memory every this many steps")
+    ap.add_argument("--no-prefetch-edits", action="store_true", help="viewer: as the training jobs run it")
     ap.add_argument("--min-step-s", type=float, default=0.0,
                     help="space the steps at least this far apart (one env's interval in real training, "
                          "~0.25 s for 32 envs at 130 sps), so 'still loading' is measured at that cadence")
@@ -62,6 +63,8 @@ def main() -> None:
     cfg["env"]["backend"] = args.backend
     if args.no_wait:
         cfg["env"]["viewer_wait"] = False
+    if args.no_prefetch_edits:
+        cfg["env"]["viewer_prefetch_edits"] = False
     if args.step_timeout is not None:
         cfg["env"]["viewer_step_timeout"] = args.step_timeout
     env = build_env(cfg)
@@ -103,7 +106,8 @@ def main() -> None:
             if hv is not None:
                 v = hv.viewer
                 extra = {"tiles_mb": round(v.tiles._bytes / 2 ** 20), "tile_luts": len(v._tile_roots),
-                         "meshes_failed": len(v._mesh_failed), "history": len(v._history)}
+                         "graph_cache": v.edits.cached_entries() if hasattr(v.edits, "cached_entries") else None,
+                         "gl_meshes": len(getattr(v.gl, "_slots", ()) or ())}
             print("RSS " + json.dumps({"step": i + 1, **rss_report(), **extra}), flush=True)
     out = {
         "backend": args.backend, "steps": len(step_ms), "first_reset_s": round(first_reset, 1),

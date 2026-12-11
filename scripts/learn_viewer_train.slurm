@@ -63,6 +63,15 @@ fi
 echo "[viewer-learn] node=$(hostname) backend=$BACKEND config=$CONFIG runners=$RUNNERS envs=$ENVS batch=$BATCH iters=$ITERS"
 echo "[viewer-learn] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
 
+# Memory of the whole job every 5 minutes, from its cgroup (sacct's MaxRSS adds
+# the pages ~170 processes share, once per process).
+JOBCG=/sys/fs/cgroup$(awk -F: '{print $3}' /proc/self/cgroup | head -1 | sed 's#/step_.*##')
+( while sleep 300; do
+    echo "[mem] $(date +%H:%M) job=$(( $(cat $JOBCG/memory.current 2>/dev/null || echo 0) / 1073741824 ))G "\
+"anon=$(awk '/^anon /{printf "%d", $2/1073741824}' $JOBCG/memory.stat 2>/dev/null)G procs=$(ps -u $USER --no-headers | wc -l)"
+  done ) &
+MEMLOG=$!
+
 .venv/bin/python -m ngllib_agent.train \
   --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false --set env.viewer_prefetch_edits=false} \
   --run-name "$RUN" --checkpoint-dir "$CKPT" \
@@ -74,4 +83,5 @@ echo "[viewer-learn] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $
   --checkpoint-every 5 --no-degraded-exit \
   --wandb-mode disabled 2>&1 | grep --line-buffered -v -E "UserWarning|placeholder|libEGL|pci id"
 echo "[viewer-learn] exit ${PIPESTATUS[0]}"
+kill $MEMLOG 2>/dev/null
 nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader | sed 's/^/[viewer-learn] gpu at exit: /'
