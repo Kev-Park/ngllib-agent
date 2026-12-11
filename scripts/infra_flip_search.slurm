@@ -43,7 +43,10 @@ GPU_FRAC=${GPU_FRAC:-0.125}
 LEARNER_IDX=${LEARNER_IDX:-3}
 BATCH=${BATCH:-16000}
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
-export NGL_NATIVE_FETCH_WORKERS=${FETCH_WORKERS:-2}
+# 1 fetch worker per runner: each holds its own chunk caches (~3.5 GB with the
+# flip's second segmentation). Half-scale soaks 7943240 (2) vs 7943615 (1):
+# 200 -> 144 GB at the same step count, and sps went UP (~205 -> ~240).
+export NGL_NATIVE_FETCH_WORKERS=${FETCH_WORKERS:-1}
 export NGL_NATIVE_MESH_LRU_MB=128
 # 96, not the zmax-left 256: the flip reads a second segmentation, so every fetch
 # worker holds twice the label handles. Half-scale 1 h soaks on spock (7938323 vs
