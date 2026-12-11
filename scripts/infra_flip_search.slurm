@@ -45,7 +45,10 @@ BATCH=${BATCH:-16000}
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
 export NGL_NATIVE_FETCH_WORKERS=2
 export NGL_NATIVE_MESH_LRU_MB=128
-export NGL_NATIVE_CHUNK_LRU_MB=${CHUNK_LRU_MB:-256}
+# 96, not the zmax-left 256: the flip reads a second segmentation, so every fetch
+# worker holds twice the label handles. Half-scale 1 h soaks on spock (7938323 vs
+# 7938918): 229 -> 188 GB at the same step count, sps unchanged (236 vs 232).
+export NGL_NATIVE_CHUNK_LRU_MB=${CHUNK_LRU_MB:-96}
 export NGL_NATIVE_VAO_LRU_MB=128
 export NGL_NATIVE_MESH_PREFETCH=4
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
