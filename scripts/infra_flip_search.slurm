@@ -45,7 +45,7 @@ BATCH=${BATCH:-16000}
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
 export NGL_NATIVE_FETCH_WORKERS=2
 export NGL_NATIVE_MESH_LRU_MB=128
-export NGL_NATIVE_CHUNK_LRU_MB=256
+export NGL_NATIVE_CHUNK_LRU_MB=${CHUNK_LRU_MB:-256}
 export NGL_NATIVE_VAO_LRU_MB=128
 export NGL_NATIVE_MESH_PREFETCH=4
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -77,7 +77,7 @@ MEMLOG=$!
 # PROFILE=1: py-spy samples of one env runner (all threads, then GIL holders
 # only), one of its fetch workers and the driver/learner, 12 and 45 min in.
 # py-spy is a standalone tool outside the venv (/scratch/kp0374/tools/pyspy).
-PROF=0
+PROF=""
 if [ "${PROFILE:-0}" = 1 ]; then
   SPY=/scratch/kp0374/tools/pyspy/bin/py-spy
   ( for at in 720 2700; do
@@ -107,6 +107,6 @@ train "$ITERS"
 echo "=== [2/2] resume round trip: +2 iterations ==="
 train $((ITERS + 2))
 ls "$CKPT"; cat "$CKPT/meta.json" 2>/dev/null; echo
-kill $MEMLOG $PROF 2>/dev/null || true
+kill $MEMLOG $PROF 2>/dev/null || true   # PROF empty when not profiling (a 0 here killed the job's own group)
 echo quit | nvidia-cuda-mps-control || true
 echo "INFRA_DONE"
