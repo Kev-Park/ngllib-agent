@@ -43,13 +43,17 @@ GPU_FRAC=${GPU_FRAC:-0.125}
 LEARNER_IDX=${LEARNER_IDX:-3}
 BATCH=${BATCH:-16000}
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
-export NGL_NATIVE_FETCH_WORKERS=2
+export NGL_NATIVE_FETCH_WORKERS=${FETCH_WORKERS:-2}
 export NGL_NATIVE_MESH_LRU_MB=128
 # 96, not the zmax-left 256: the flip reads a second segmentation, so every fetch
 # worker holds twice the label handles. Half-scale 1 h soaks on spock (7938323 vs
 # 7938918): 229 -> 188 GB at the same step count, sps unchanged (236 vs 232).
 export NGL_NATIVE_CHUNK_LRU_MB=${CHUNK_LRU_MB:-96}
-export NGL_NATIVE_VAO_LRU_MB=${VAO_LRU_MB:-128}       # /32 = GPU mesh slots per env
+# 64 = 2 GPU mesh slots per env (budget / 32 MB). A slot grows to the largest mesh
+# it ever held, and the search task shows many big neurons: at 4 slots a 6-runner
+# card reached 28 GB and rising, at 2 it levelled at ~20 GB with the same sps
+# (spock soaks 7940517 vs 7943240).
+export NGL_NATIVE_VAO_LRU_MB=${VAO_LRU_MB:-64}
 export NGL_NATIVE_MESH_PREFETCH=${MESH_PREFETCH:-4}
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # MEMSTAT=<seconds>: per-runner memory breakdown lines (ngllib_agent/memlog.py)
