@@ -71,6 +71,11 @@ def build_argparser() -> argparse.ArgumentParser:
                     help="Run the (driver-local) learner's update on the GPU "
                          "instead of CPU — halves the synchronous PPO cycle "
                          "when sampling is fast (native renderer).")
+    ap.add_argument("--learner-gpu-index", type=int, default=0,
+                    help="Which visible GPU the driver-local learner uses. Ray packs the "
+                         "env runners onto the first GPUs, so on one node the learner "
+                         "(~12 GB at an 8000-step batch of patch tokens) shares GPU 0 with "
+                         "runners and can run it out of memory; give it the last GPU instead.")
     ap.add_argument("--object-store-gb", type=float, default=None,
                     help="Ray object store size for this training's ray.init(). "
                          "Ray's default reserves 30%% of NODE RAM (~113G on a "
@@ -257,7 +262,9 @@ def main(argv=None) -> int:
         # sampling phase (~50% duty cycle, native run 870742 measured 47 of
         # 116 available sps). Browser-era default stays CPU.
         .learners(num_learners=0,
-                  num_gpus_per_learner=1 if args.learner_gpu else 0)
+                  num_gpus_per_learner=1 if args.learner_gpu else 0,
+                  **({"local_gpu_idx": args.learner_gpu_index}
+                     if args.learner_gpu and args.learner_gpu_index else {}))
         # Escalation ladder for browser glitches at 32-browsers/GPU density:
         #   transient  -> absorbed by ResilientStepWrapper (step truncates, reset
         #                 retries 3x) so they never reach RLlib.
