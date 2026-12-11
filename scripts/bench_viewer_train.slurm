@@ -72,7 +72,7 @@ echo "[viewer-train] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $
   --vector threads \
   --iters "$ITERS" --train-batch-size "$BATCH" \
   --checkpoint-every 999999 --no-degraded-exit \
-  --wandb-mode disabled 2>&1 | grep -v -E "UserWarning|placeholder|libEGL|pci id"
+  --wandb-mode disabled 2>&1 | grep --line-buffered -v -E "UserWarning|placeholder|libEGL|pci id"
 echo "[viewer-train] exit ${PIPESTATUS[0]}"
 nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader | sed 's/^/[viewer-train] gpu at exit: /'
 rm -rf "$CKPT"
