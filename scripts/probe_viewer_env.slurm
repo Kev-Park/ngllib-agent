@@ -27,8 +27,12 @@ echo "[probe] $(hostname) agent $(git -C $AGENT log --oneline -1) | ngllib $(git
 run() {
   echo "== probe $*"
   .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" "$@" 2>&1 \
-    | grep -E "^RESULT|view incomplete|Error|Traceback|failed" | cut -c1-2600
+    | grep --line-buffered -E "^RESULT|^RSS|view incomplete|Error|Traceback|failed" | cut -c1-2600
 }
+if [ -n "${RSS:-}" ]; then            # what grows over as many steps as one env takes in an hour of training
+  run --backend ${BACKEND:-viewer} --steps ${STEPS:-15000} --no-wait --rss-every 1500
+  exit 0
+fi
 if [ -n "${CADENCE:-}" ]; then        # both backends at one env's real training interval: how often is a frame still loading?
   run --backend viewer --steps ${STEPS:-600} --no-wait --min-step-s $CADENCE
   run --backend simulator --steps ${STEPS:-600} --min-step-s $CADENCE

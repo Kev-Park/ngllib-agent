@@ -18,6 +18,23 @@ import numpy as np
 from ngllib_agent.env_build import build_env, load_config
 
 
+def rss_report() -> dict:
+    """Resident memory of this process and of its children (the viewer's
+    fetch and mesh workers), in GB."""
+    import psutil
+
+    me = psutil.Process()
+    kids = []
+    for c in me.children(recursive=True):
+        try:
+            kids.append(c.memory_info().rss / 2 ** 30)
+        except psutil.Error:
+            pass
+    kids.sort(reverse=True)
+    return {"main_gb": round(me.memory_info().rss / 2 ** 30, 2), "children": len(kids),
+            "children_gb": round(sum(kids), 2), "largest_children_gb": [round(k, 2) for k in kids[:4]]}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -26,6 +43,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("--step-timeout", type=float, default=None, help="viewer: wait at most this long per step")
+    ap.add_argument("--rss-every", type=int, default=0, help="print process memory every this many steps")
     ap.add_argument("--min-step-s", type=float, default=0.0,
                     help="space the steps at least this far apart (one env's interval in real training, "
                          "~0.25 s for 32 envs at 130 sps), so 'still loading' is measured at that cadence")
@@ -69,6 +87,14 @@ def main() -> None:
             t0 = time.monotonic()
             env.reset()
             resets.append(time.monotonic() - t0)
+        if args.rss_every and (i + 1) % args.rss_every == 0:
+            extra = {}
+            hv = getattr(r, "hv", None)
+            if hv is not None:
+                v = hv.viewer
+                extra = {"tiles_mb": round(v.tiles._bytes / 2 ** 20), "tile_luts": len(v._tile_roots),
+                         "meshes_failed": len(v._mesh_failed), "history": len(v._history)}
+            print("RSS " + json.dumps({"step": i + 1, **rss_report(), **extra}), flush=True)
     out = {
         "backend": args.backend, "steps": len(step_ms), "first_reset_s": round(first_reset, 1),
         "sps_stepping": round(1000 * len(step_ms) / sum(step_ms), 1),
