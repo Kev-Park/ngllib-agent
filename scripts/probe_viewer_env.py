@@ -26,6 +26,9 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("--step-timeout", type=float, default=None, help="viewer: wait at most this long per step")
+    ap.add_argument("--min-step-s", type=float, default=0.0,
+                    help="space the steps at least this far apart (one env's interval in real training, "
+                         "~0.25 s for 32 envs at 130 sps), so 'still loading' is measured at that cadence")
     args = ap.parse_args()
     cfg = load_config(args.config)
     cfg["env"]["backend"] = args.backend
@@ -40,11 +43,19 @@ def main() -> None:
     first_reset = time.monotonic() - t0
     r = getattr(env.unwrapped, "_renderer", None)
     step_ms, by_verb, resets, slow = [], {}, [], []
+    sim_loading = sim_obs = 0
+    last = time.perf_counter()
     for i in range(args.steps):
         a = env.action_space.sample()
-        t0 = time.perf_counter()
+        if args.min_step_s:
+            time.sleep(max(0.0, args.min_step_s - (time.perf_counter() - last)))
+        last = t0 = time.perf_counter()
         _, _, term, trunc, _ = env.step(a)
         dt = (time.perf_counter() - t0) * 1000
+        if hasattr(r, "_pending"):          # the simulator: a 2D fetch or a mesh still in flight behind this frame
+            sim_obs += 1
+            sim_loading += bool(r._pending is not None or getattr(r, "_coarse_pending", None) is not None
+                                or getattr(r, "_mesh_futs", None))
         step_ms.append(dt)
         by_verb.setdefault(int(a[0]), []).append(dt)
         if dt > 2000 and len(slow) < 12:
@@ -68,7 +79,11 @@ def main() -> None:
         "by_verb_n": {k: len(v) for k, v in sorted(by_verb.items())},
         "resets": len(resets), "reset_s_median": round(float(np.median(resets)), 2) if resets else None,
         "timeouts": getattr(r, "timeouts", None), "timeout_kinds": getattr(r, "timeout_kinds", None),
-        "incomplete_fraction": round(r.incomplete / max(1, r.observations), 3) if hasattr(r, "incomplete") else None,
+        "min_step_s": args.min_step_s,
+        "incomplete_fraction": (round(r.incomplete / max(1, r.observations), 3) if hasattr(r, "incomplete")
+                                else round(sim_loading / max(1, sim_obs), 3) if sim_obs else None),
+        "incomplete_kinds": ({k: round(c / max(1, r.observations), 3) for k, c in sorted(r.incomplete_kinds.items())}
+                             if hasattr(r, "incomplete_kinds") else None),
         "wait_ms_per_step_by_kind": {k: round(1000 * v / len(step_ms), 1) for k, v in sorted(r.wait_by_kind.items())}
         if hasattr(r, "wait_by_kind") else None,
         "reset_s_max": round(float(np.max(resets)), 2) if resets else None,

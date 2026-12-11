@@ -29,6 +29,11 @@ run() {
   .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" "$@" 2>&1 \
     | grep -E "^RESULT|view incomplete|Error|Traceback|failed" | cut -c1-2600
 }
+if [ -n "${CADENCE:-}" ]; then        # both backends at one env's real training interval: how often is a frame still loading?
+  run --backend viewer --steps ${STEPS:-600} --no-wait --min-step-s $CADENCE
+  run --backend simulator --steps ${STEPS:-600} --min-step-s $CADENCE
+  exit 0
+fi
 if [ -n "${FULL_WAIT:-}" ]; then      # how long a complete view takes, by action and by kind of data
   run --backend viewer --steps ${STEPS:-200}
   exit 0
