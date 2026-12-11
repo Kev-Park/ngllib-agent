@@ -139,6 +139,15 @@ def main() -> None:
         "wait_s_per_step": round(getattr(r, "wait_seconds", 0.0) / len(step_ms), 3) if r is not None else None,
         "slow_steps": slow,
     }
+    if args.rss_every:
+        # How much of the process is memory the C allocator has freed but kept?
+        import ctypes
+
+        before = rss_report()["main_gb"]
+        t0 = time.perf_counter()
+        released = ctypes.CDLL("libc.so.6").malloc_trim(0)
+        print("TRIM " + json.dumps({"main_gb_before": before, "main_gb_after": rss_report()["main_gb"],
+                                    "released": bool(released), "seconds": round(time.perf_counter() - t0, 3)}))
     if snap0 is not None:
         import tracemalloc
 
