@@ -30,8 +30,15 @@ run() {
     | grep --line-buffered -E "^RESULT|^RSS|view incomplete|Error|Traceback|failed" | cut -c1-2600
 }
 if [ -n "${RSS:-}" ]; then            # what grows over as many steps as one env takes in an hour of training
+  # VS bisects what holds memory: the viewer without the section in 3D, without meshes, without both.
+  case "${VS:-}" in
+    noslices) VSJ='{"showSlices": false}' ;;
+    nomeshes) VSJ='{"segmentation": {"meshes": false}}' ;;
+    neither)  VSJ='{"showSlices": false, "segmentation": {"meshes": false}}' ;;
+    *)        VSJ='{}' ;;
+  esac
   echo "== probe (unfiltered) --backend ${BACKEND:-viewer} --steps ${STEPS:-15000}"
-  .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" --backend ${BACKEND:-viewer}     --steps ${STEPS:-15000} --no-wait --rss-every 1500 --stacks-every 240 ${PROBE_EXTRA:-} 2>&1     | grep --line-buffered -v -E "UserWarning|warnings.warn|zmaxleft-ep" | cut -c1-400
+  .venv/bin/python "$AGENT/scripts/probe_viewer_env.py" --config "$CONFIG" --backend ${BACKEND:-viewer}     --steps ${STEPS:-15000} --no-wait --rss-every 1500 --stacks-every 240 --no-prefetch-edits --viewer-settings "$VSJ" ${PROBE_EXTRA:-} 2>&1     | grep --line-buffered -v -E "UserWarning|warnings.warn|zmaxleft-ep" | cut -c1-400
   exit 0
 fi
 if [ -n "${CADENCE:-}" ]; then        # both backends at one env's real training interval: how often is a frame still loading?
