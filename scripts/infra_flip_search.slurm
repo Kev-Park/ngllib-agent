@@ -34,7 +34,14 @@ mkdir -p "$CKPT"
 PY=/scratch/kp0374/ngllib-agent/.venv/bin/python
 
 export PYTHONUNBUFFERED=1 PYTHONPATH=$NG/src:$WT/src
-export RAY_NUM_CPUS=44
+export RAY_NUM_CPUS=${SLURM_CPUS_PER_TASK:-44}
+# layout knobs (defaults = the 4-GPU job as submitted; override with the gres):
+#   5 GPUs, 6 runners/GPU + learner card:  --gres=gpu:3090:5 with GPU_FRAC=0.166 LEARNER_IDX=4
+#   half scale on a 2-GPU node:            RUNNERS=12 GPU_FRAC=0.166 LEARNER_IDX=1 BATCH=8000
+RUNNERS=${RUNNERS:-24}
+GPU_FRAC=${GPU_FRAC:-0.125}
+LEARNER_IDX=${LEARNER_IDX:-3}
+BATCH=${BATCH:-16000}
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
 export NGL_NATIVE_FETCH_WORKERS=2
 export NGL_NATIVE_MESH_LRU_MB=128
@@ -82,11 +89,11 @@ fi
 
 train() {   # $1 = iterations (absolute, --resume continues from the checkpoint)
   $PY -m ngllib_agent.train --config configs/native_flip_search.yaml \
-    --run-name "$RUN" --num-env-runners 24 --num-envs-per-env-runner 2 \
-    --num-gpus-per-env-runner 0.125 --vector threads --sample-timeout-s 600 \
-    --iters "$1" --train-batch-size 16000 \
+    --run-name "$RUN" --num-env-runners "$RUNNERS" --num-envs-per-env-runner 2 \
+    --num-gpus-per-env-runner "$GPU_FRAC" --vector threads --sample-timeout-s 600 \
+    --iters "$1" --train-batch-size "$BATCH" \
     --checkpoint-dir "$CKPT" --checkpoint-every 2 \
-    --wandb-mode disabled --learner-gpu --learner-gpu-idx 3 --resume ${EXTRA_SETS:-}
+    --wandb-mode disabled --learner-gpu --learner-gpu-idx "$LEARNER_IDX" --resume ${EXTRA_SETS:-}
 }
 echo "=== [1/2] fresh: $ITERS iterations ==="
 train "$ITERS"
