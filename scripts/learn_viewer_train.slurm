@@ -48,13 +48,9 @@ export NGL_NATIVE_FETCH_WORKERS="${NGL_NATIVE_FETCH_WORKERS:-2}"
 export NGL_NATIVE_MESH_LRU_MB="${NGL_NATIVE_MESH_LRU_MB:-128}"
 export NGL_NATIVE_CHUNK_LRU_MB="${NGL_NATIVE_CHUNK_LRU_MB:-256}"
 export NGL_NATIVE_VAO_LRU_MB="${NGL_NATIVE_VAO_LRU_MB:-256}"
-if [ "$BACKEND" = viewer ]; then
-  # The mesh budget only sets the number of mesh SLOTS (32 MB nominal each;
-  # the viewer's meshes are the coarse level, a few MB). This task keeps up
-  # to ~20 segments selected: at 256 MB (8 slots) they evicted each other
-  # and were reloading in 52-67% of frames; at 64 MB (2 slots) in ~90%.
-  export NGL_NATIVE_VAO_LRU_MB="${VIEWER_VAO_LRU_MB:-1024}"
-fi
+# The viewer backend sizes its own mesh store (env.viewer_mesh_slots = 32,
+# env.viewer_mesh_budget_mb = 384 per environment, enforced); NGL_NATIVE_VAO_LRU_MB
+# above is the simulator's.
 # The viewer's disk cache is OFF unless NGL_APP_CACHE_DIR is exported: this
 # task's bank of neurons is far larger than a run revisits (42 GB written in
 # an hour for almost no hits). It pays where episodes return to a small set
