@@ -59,6 +59,9 @@ export NGL_NATIVE_VAO_LRU_MB="${NGL_NATIVE_VAO_LRU_MB:-256}"
 echo "[viewer-learn] node=$(hostname) backend=$BACKEND config=$CONFIG runners=$RUNNERS envs=$ENVS batch=$BATCH iters=$ITERS"
 echo "[viewer-learn] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
 
+# VIEWER_FULL_MESHES=1: meshes refine to full detail, as on the simulator (the
+# backend's default stops at the coarse level: about half the triangles).
+FULL_MESHES=""; [ -n "${VIEWER_FULL_MESHES:-}" ] && FULL_MESHES="--set env.viewer_coarse_meshes=false"
 # Memory of the whole job every 5 minutes, from its cgroup (sacct's MaxRSS adds
 # the pages ~170 processes share, once per process).
 JOBCG=/sys/fs/cgroup$(awk -F: '{print $3}' /proc/self/cgroup | head -1 | sed 's#/step_.*##')
@@ -69,7 +72,7 @@ JOBCG=/sys/fs/cgroup$(awk -F: '{print $3}' /proc/self/cgroup | head -1 | sed 's#
 MEMLOG=$!
 
 .venv/bin/python -m ngllib_agent.train \
-  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false --set env.viewer_prefetch_edits=false} \
+  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false --set env.viewer_prefetch_edits=false} $FULL_MESHES \
   --run-name "$RUN" --checkpoint-dir "$CKPT" \
   --no-spawn-curriculum --learner-gpu --learner-gpu-index ${LEARNER_GPU_INDEX:-4} \
   --num-env-runners "$RUNNERS" --num-envs-per-env-runner "$ENVS" \
