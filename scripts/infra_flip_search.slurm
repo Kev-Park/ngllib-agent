@@ -60,9 +60,16 @@ hostname; nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 # job-level memory (the node is co-tenanted, so `free` alone misleads): this
 # user's summed RSS, split runners / other, plus the job cgroup when readable
 CG=$(ls -d /sys/fs/cgroup/memory/slurm/uid_$(id -u)/job_${SLURM_JOB_ID} /sys/fs/cgroup/system.slice/slurmstepd.scope/job_${SLURM_JOB_ID} 2>/dev/null | head -1)
+if [ -z "$CG" ]; then   # cgroup v2 elsewhere (spock): this shell's own cgroup, minus the step
+  P=$(awk -F: '$1=="0"{print $3}' /proc/self/cgroup); CG=/sys/fs/cgroup${P%%/step_*}
+fi
+echo "cgroup: $CG"
 ( while true; do
     cg=$(cat "$CG/memory.usage_in_bytes" "$CG/memory.current" 2>/dev/null | head -1)
     echo "MEM $(date +%T) host_used_gb=$(free -g | awk '/Mem:/{print $3}') cgroup_gb=$(( ${cg:-0} >> 30 )) $(ps -u "$USER" -o rss=,args= | awk '{k=($0 ~ /ray::/)?"runner":"other"; r[k]+=$1; n[k]++} END{printf "runner_rss_gb=%d(n=%d) other_rss_gb=%d(n=%d)", r["runner"]/1048576, n["runner"], r["other"]/1048576, n["other"]}') gpu_mb=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | paste -sd/)"
+    # per-process GPU memory (MiB), every 5th minute: which processes grow
+    n=$(( ${n:-0} + 1 ))
+    [ $(( n % 5 )) = 0 ] && echo "GPUPROC $(date +%T) $(nvidia-smi --query-compute-apps=used_memory --format=csv,noheader,nounits | sort -n | awk '{a[NR]=$1; s+=$1} END{if(NR) printf "n=%d min=%d med=%d max=%d sum=%d", NR, a[1], a[int((NR+1)/2)], a[NR], s; else printf "n=0"}')"
     sleep 60
   done ) &
 MEMLOG=$!
