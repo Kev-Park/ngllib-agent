@@ -45,6 +45,8 @@ def main() -> None:
     ap.add_argument("--step-timeout", type=float, default=None, help="viewer: wait at most this long per step")
     ap.add_argument("--rss-every", type=int, default=0, help="print process memory every this many steps")
     ap.add_argument("--no-prefetch-edits", action="store_true", help="viewer: as the training jobs run it")
+    ap.add_argument("--tracemalloc", action="store_true",
+                    help="trace Python allocations: after a fifth of the steps and at the end, print what grew")
     ap.add_argument("--min-step-s", type=float, default=0.0,
                     help="space the steps at least this far apart (one env's interval in real training, "
                          "~0.25 s for 32 envs at 130 sps), so 'still loading' is measured at that cadence")
@@ -61,6 +63,11 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     cfg = load_config(args.config)
     cfg["env"]["backend"] = args.backend
+    snap0 = None
+    if args.tracemalloc:
+        import tracemalloc
+
+        tracemalloc.start(12)
     if args.no_wait:
         cfg["env"]["viewer_wait"] = False
     if args.no_prefetch_edits:
@@ -100,6 +107,8 @@ def main() -> None:
             t0 = time.monotonic()
             env.reset()
             resets.append(time.monotonic() - t0)
+        if args.tracemalloc and i + 1 == max(1, args.steps // 5):
+            snap0 = tracemalloc.take_snapshot()
         if args.rss_every and (i + 1) % args.rss_every == 0:
             extra = {}
             hv = getattr(r, "hv", None)
@@ -130,6 +139,15 @@ def main() -> None:
         "wait_s_per_step": round(getattr(r, "wait_seconds", 0.0) / len(step_ms), 3) if r is not None else None,
         "slow_steps": slow,
     }
+    if snap0 is not None:
+        import tracemalloc
+
+        snap1 = tracemalloc.take_snapshot()
+        cur, peak = tracemalloc.get_traced_memory()
+        print("TRACED " + json.dumps({"python_traced_gb": round(cur / 2 ** 30, 2), "peak_gb": round(peak / 2 ** 30, 2)}))
+        for st in snap1.compare_to(snap0, "traceback")[:10]:
+            frames = [f"{fr.filename.split('/')[-1]}:{fr.lineno}" for fr in st.traceback][-6:]
+            print("GREW " + json.dumps({"mb": round(st.size_diff / 2 ** 20, 1), "count": st.count_diff, "at": frames}))
     hv = getattr(r, "hv", None)
     if hv is not None:
         out["engine_s"] = {k: round(v, 1) for k, v in hv.seconds.items()}
