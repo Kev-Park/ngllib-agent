@@ -45,6 +45,7 @@ def main() -> None:
     ap.add_argument("--step-timeout", type=float, default=None, help="viewer: wait at most this long per step")
     ap.add_argument("--rss-every", type=int, default=0, help="print process memory every this many steps")
     ap.add_argument("--no-prefetch-edits", action="store_true", help="viewer: as the training jobs run it")
+    ap.add_argument("--viewer-settings", default=None, help="JSON for env.viewer_settings")
     ap.add_argument("--tracemalloc", action="store_true",
                     help="trace Python allocations: after a fifth of the steps and at the end, print what grew")
     ap.add_argument("--min-step-s", type=float, default=0.0,
@@ -70,6 +71,8 @@ def main() -> None:
         tracemalloc.start(12)
     if args.no_wait:
         cfg["env"]["viewer_wait"] = False
+    if args.viewer_settings:
+        cfg["env"]["viewer_settings"] = json.loads(args.viewer_settings)
     if args.no_prefetch_edits:
         cfg["env"]["viewer_prefetch_edits"] = False
     if args.step_timeout is not None:

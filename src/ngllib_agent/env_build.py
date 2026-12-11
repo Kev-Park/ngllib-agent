@@ -160,7 +160,7 @@ def build_env(cfg: dict[str, Any], first_episode_limit: int | None = None, frame
 
         viewer_kwargs = dict(dataset=ec.get("viewer_dataset", "public"), wait=ec.get("viewer_wait", True))
         for k in ("step_timeout", "reset_timeout", "coarse_meshes", "fetch_workers",
-                  "tile_budget_mb", "static_roots", "prefetch_edits"):
+                  "tile_budget_mb", "static_roots", "prefetch_edits", "settings"):
             if f"viewer_{k}" in ec:
                 viewer_kwargs[k] = ec[f"viewer_{k}"]
         renderer = ViewerRenderer(**layout, **viewer_kwargs)
