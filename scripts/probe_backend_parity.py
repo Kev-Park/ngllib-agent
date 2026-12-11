@@ -77,6 +77,12 @@ def main() -> None:
                     union = (ma | mb).sum()
                     row["3d_iou"] = round(float((ma & mb).sum() / union), 3) if union else None
                     row["3d_filled_viewer"], row["3d_filled_simulator"] = round(float(ma.mean()), 3), round(float(mb.mean()), 3)
+            v = rv.hv.viewer                      # why a mesh is or is not on screen
+            ids = v._draw_ids()[0]
+            row["viewer_meshes"] = {m[-6:]: {"on_gpu": bool(v.gl.has_mesh(m)), "level": v._mesh_level.get(m),
+                                             "loading": m in v._mesh_futs, "failed": m in v._mesh_failed,
+                                             "indices": (v.gl._vaos.get(m) or (None, None))[1]} for m in ids}
+            row["simulator_meshes"] = {m[-6:]: (rs._renderer._vaos.get(m) or (None, None))[1] for m in ids}
             rows.append(row)
             print("PARITY " + json.dumps(row), flush=True)
             Image.fromarray(np.concatenate([fv, fs], axis=0)).save(

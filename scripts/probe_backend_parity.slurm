@@ -25,5 +25,5 @@ export PYTHONPATH=$AGENT/src:$NGLLIB/src
 CONFIG=${CONFIG:-$AGENT/configs/native_zmaxleft_v7.yaml}
 echo "[probe] $(hostname) agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
 OUT=${OUT:-/scratch/kp0374/viewer_cache/parity_$SLURM_JOB_ID}
-.venv/bin/python "$AGENT/scripts/probe_backend_parity.py" --config "$CONFIG" --out "$OUT" --states ${STATES:-6} 2>&1 | grep --line-buffered -E "^PARITY|^SUMMARY|Error|Traceback" | cut -c1-600
+.venv/bin/python "$AGENT/scripts/probe_backend_parity.py" --config "$CONFIG" --out "$OUT" --states ${STATES:-6} 2>&1 | grep --line-buffered -E "^PARITY|^SUMMARY|Error|Traceback|mesh .* failed|WARNING" | cut -c1-900
 echo "[parity] images in $OUT"
