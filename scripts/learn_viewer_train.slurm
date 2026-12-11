@@ -1,0 +1,74 @@
+#!/bin/bash
+#SBATCH --job-name=viewer-learn
+#SBATCH --open-mode=append
+#SBATCH --partition=preempt
+#SBATCH --account=pni
+#SBATCH --qos=normal
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --gres=gpu:3090:4
+#SBATCH --cpus-per-task=48
+#SBATCH --mem=300G
+#SBATCH --time=05:00:00
+#SBATCH --exclude=sarekl15-3,sarekl15-6,sarekl16-4,sarekl15-8,sarekl16-2,sarekl15-5
+#
+# Does a policy LEARN on the viewer backend as on the simulator? The same
+# production config and topology as bench_viewer_train.slurm, run long enough
+# to see the return move (ITERS x 8000 steps; default 120 = 960k), once per
+# backend. Checkpoints go to a persistent directory and train.py resumes from
+# it, so a preempted job continues after its requeue; the log is appended.
+#   sbatch -o slurm_outputs/viewer-learn-%j.out -e slurm_outputs/viewer-learn-%j.out \
+#     --export=ALL,BACKEND=viewer scripts/learn_viewer_train.slurm
+# Returns are comparable WITHIN a backend over time, not between backends at
+# one step: the selection-novelty bonus pays per segment a click selects, and
+# the two renderers do not select on the same clicks.
+set -u
+AGENT=${AGENT:-/scratch/kp0374/wt/ngllib-agent-viewer}
+NGLLIB=${NGLLIB:-/scratch/kp0374/wt/ngllib-proofreading}
+cd /scratch/kp0374/ngllib-agent
+export PYTHONUNBUFFERED=1
+export PYTHONPATH=$AGENT/src:$NGLLIB/src
+
+BACKEND=${BACKEND:-viewer}
+CONFIG=${CONFIG:-$AGENT/configs/native_zmaxleft_v7.yaml}
+RUNNERS=${RUNNERS:-8}
+ENVS=${ENVS:-4}
+BATCH=${BATCH:-8000}
+GPU_PER_RUNNER=${GPU_PER_RUNNER:-0.5}     # 2 runners per GPU; 8 runners + the learner on ONE 3090 ran out of memory
+CPUS_PER_RUNNER=${CPUS_PER_RUNNER:-4}
+ITERS=${ITERS:-120}
+RUN=${RUN:-viewer-learn-$BACKEND}
+CKPT=/scratch/kp0374/checkpoints/$RUN
+
+# Simulator per-process caches (as bench_single_node_sps.slurm); the viewer ignores them.
+export NGL_NATIVE_FETCH_WORKERS="${NGL_NATIVE_FETCH_WORKERS:-2}"
+export NGL_NATIVE_MESH_LRU_MB="${NGL_NATIVE_MESH_LRU_MB:-128}"
+export NGL_NATIVE_CHUNK_LRU_MB="${NGL_NATIVE_CHUNK_LRU_MB:-256}"
+export NGL_NATIVE_VAO_LRU_MB="${NGL_NATIVE_VAO_LRU_MB:-256}"
+if [ "$BACKEND" = viewer ]; then
+  # The mesh budget only sets the number of mesh SLOTS (32 MB nominal each;
+  # the viewer's meshes are the coarse level, a few MB). This task keeps up
+  # to ~20 segments selected: at 256 MB (8 slots) they evicted each other
+  # and were reloading in 52-67% of frames; at 64 MB (2 slots) in ~90%.
+  export NGL_NATIVE_VAO_LRU_MB="${VIEWER_VAO_LRU_MB:-1024}"
+fi
+# The viewer's disk cache is OFF unless NGL_APP_CACHE_DIR is exported: this
+# task's bank of neurons is far larger than a run revisits (42 GB written in
+# an hour for almost no hits). It pays where episodes return to a small set
+# of places.
+
+echo "[viewer-learn] node=$(hostname) backend=$BACKEND config=$CONFIG runners=$RUNNERS envs=$ENVS batch=$BATCH iters=$ITERS"
+echo "[viewer-learn] agent $(git -C $AGENT log --oneline -1) | ngllib $(git -C $NGLLIB log --oneline -1)"
+
+.venv/bin/python -m ngllib_agent.train \
+  --config "$CONFIG" --set env.backend=$BACKEND ${EXTRA:---set env.viewer_wait=false --set env.viewer_prefetch_edits=false} \
+  --run-name "$RUN" --checkpoint-dir "$CKPT" \
+  --no-spawn-curriculum --learner-gpu \
+  --num-env-runners "$RUNNERS" --num-envs-per-env-runner "$ENVS" \
+  --num-gpus-per-env-runner "$GPU_PER_RUNNER" --num-cpus-per-env-runner "$CPUS_PER_RUNNER" \
+  --vector threads \
+  --iters "$ITERS" --train-batch-size "$BATCH" \
+  --checkpoint-every 5 --no-degraded-exit \
+  --wandb-mode disabled 2>&1 | grep -v -E "UserWarning|placeholder|libEGL|pci id"
+echo "[viewer-learn] exit ${PIPESTATUS[0]}"
+nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader | sed 's/^/[viewer-learn] gpu at exit: /'
