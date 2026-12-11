@@ -47,7 +47,17 @@ def main() -> None:
     ap.add_argument("--min-step-s", type=float, default=0.0,
                     help="space the steps at least this far apart (one env's interval in real training, "
                          "~0.25 s for 32 envs at 130 sps), so 'still loading' is measured at that cadence")
+    ap.add_argument("--stacks-every", type=float, default=0.0,
+                    help="dump every thread's stack to stderr this often (seconds): where a hang is")
     args = ap.parse_args()
+    if args.stacks_every:
+        import faulthandler
+        import sys
+
+        faulthandler.dump_traceback_later(args.stacks_every, repeat=True, file=sys.stderr)
+    import logging
+
+    logging.basicConfig(level=logging.INFO)
     cfg = load_config(args.config)
     cfg["env"]["backend"] = args.backend
     if args.no_wait:
