@@ -29,6 +29,8 @@ def rollout(env, policy, start, max_steps, seed):
     obs, info = env.reset(seed=seed, options={"state": start["state"],
                                             "task_info": task_info})
     initial = info["json_state"]["position"]
+    if hasattr(policy, "reset"):       # policies with per-episode memory (VLMPolicy)
+        policy.reset(start)
     trace = []
     for _ in range(max_steps):
         action = policy.act(obs)

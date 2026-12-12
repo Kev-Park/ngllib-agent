@@ -15,6 +15,7 @@
 # Search-task eval on the EVAL-phase world (scripts/eval_flip_search.py).
 #   sbatch scripts/eval_flip_search.slurm                 -> random-policy smoke
 #   sbatch --export=ALL,TAG=v1,N=400,NPROBE=100,STEPS=600,POLICY="--state-pkl <ckpt.pkl>" ...
+#   VLM: --export=ALL,TAG=v1,STEPS=100,NAME=opus55,POLICY="--vlm claude-opus-5-5 --vlm-log <out>.jsonl"
 # NPROBE > 0 needs local_bank/gate_train.parquet. Starts are frozen per TAG:
 # generated once, reused by every later run with the same TAG.
 set -eu
@@ -28,6 +29,12 @@ mkdir -p "$OUT"
 cd "$WT"
 export PYTHONUNBUFFERED=1 PYTHONPATH=$NG/src:$WT/src
 PY=/scratch/kp0374/ngllib-agent/.venv/bin/python
+# VLM evals (POLICY="--vlm <model>"): the API key comes from a user-only file on
+# the cluster (chmod 600), never from the repo or the job script; the SDK is an
+# optional tool outside the training venv.
+KEYF=$HOME/.config/anthropic/key.env
+if [ -f "$KEYF" ]; then . "$KEYF"; fi
+if [ -d /scratch/kp0374/tools/anthropic ]; then export PYTHONPATH=$PYTHONPATH:/scratch/kp0374/tools/anthropic; fi
 GT=""
 [ "$NPROBE" -gt 0 ] && GT="--gate-train $B/gate_train.parquet"
 S=$OUT/starts_$TAG.json

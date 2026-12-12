@@ -120,6 +120,10 @@ def cmd_run(args):
     if args.state_pkl:
         cfg = checkpoint_config(args.state_pkl, cfg)
     cfg = eval_overrides(cfg, args.gate_eval)
+    if args.vlm:
+        # a VLM reads the rendered frame itself: raw obs, both panes, one fixed capture size
+        cfg["obs"] = {**cfg.get("obs", {}), "mode": "raw"}
+        cfg["env"].update(left_pane=True, right_pane=True, image_size=None, capture_scale=args.vlm_capture_scale)
     cfg["env"]["max_episode_steps"] = args.max_steps
     cfg["env"]["reset_ahead"] = False
     cfg["env"]["stagger_first_episode"] = False
@@ -127,20 +131,51 @@ def cmd_run(args):
     if args.shard:
         k, n = (int(x) for x in args.shard.split("/"))
         starts = starts[k::n]
-    env = build_env(cfg)
-    policy = RandomPolicy(env.action_space) if args.random else \
-        StatePklPolicy(args.state_pkl, env, cfg.get("model", {}), args.stochastic)
-    res = dict(checkpoint=args.state_pkl or "random", stochastic=args.stochastic, max_steps=args.max_steps,
+    name = args.state_pkl or (f"vlm:{args.vlm}" if args.vlm else "random")
+    res = dict(checkpoint=name, stochastic=args.stochastic, max_steps=args.max_steps,
                starts=os.path.abspath(args.starts), verbs=int(cfg["action"]["verbs"]),
                search=cfg["search"], reward=cfg.get("reward", {}), complete=False, episodes=[])
+    usage_before = {}
+    if args.vlm and os.path.exists(args.output):
+        # every step was paid for: continue an interrupted run instead of redoing it
+        old = json.load(open(args.output))
+        if (old.get("checkpoint"), old.get("max_steps"), old.get("starts")) != (name, args.max_steps, res["starts"]):
+            raise SystemExit(f"{args.output} holds a different run; choose another --output")
+        res["episodes"] = old["episodes"]
+        usage_before = {k: v for k, v in old.get("vlm", {}).items() if isinstance(v, int) and not isinstance(v, bool)}
+        print(f"[run] resuming: {len(res['episodes'])} episodes already done", flush=True)
+    done = {e["id"] for e in res["episodes"]}
+    env = build_env(cfg)
+    if args.vlm:
+        from ngllib_agent.env_build import action_spec_from_config
+        from ngllib_agent.vlm_policy import VLMPolicy
+        policy = VLMPolicy(action_spec_from_config(cfg["action"]), model=args.vlm, effort=args.vlm_effort,
+                           capture_scale=args.vlm_capture_scale, history=args.vlm_history,
+                           eps_um=float(cfg.get("reward", {}).get("eps_um", 1.0)),
+                           fallback=not args.no_vlm_fallback, log_path=args.vlm_log)
+    elif args.random:
+        policy = RandomPolicy(env.action_space)
+    else:
+        policy = StatePklPolicy(args.state_pkl, env, cfg.get("model", {}), args.stochastic)
     for s in starts:
+        if str(s["id"]) in done:
+            continue
         seed = (args.seed + int(hashlib.sha256(s["id"].encode()).hexdigest()[:8], 16)) % (2**31)
         torch.manual_seed(seed)
         env.action_space.seed(seed)
         ep = rollout(env, policy, s, args.max_steps, seed)
         ep["task_info"] = s["task_info"]
         res["episodes"].append(ep)
-        if len(res["episodes"]) % 10 == 0:
+        if args.vlm:
+            st = policy.stats
+            res["vlm"] = dict(model=args.vlm, effort=args.vlm_effort, capture_scale=args.vlm_capture_scale,
+                              history=args.vlm_history, fallback=not args.no_vlm_fallback, served_by=st["served_by"],
+                              **{k: v + usage_before.get(k, 0) for k, v in st.items() if isinstance(v, int)})
+            atomic_json(res, args.output)
+            print(f"[run] {len(res['episodes'])}/{len(starts)} steps={ep['steps']} return={ep['episode_return']:+.2f} "
+                  f"calls={res['vlm']['calls']} tokens in/out={res['vlm']['input_tokens']}/{res['vlm']['output_tokens']}",
+                  flush=True)
+        elif len(res["episodes"]) % 10 == 0:
             atomic_json(res, args.output)
             print(f"[run] {len(res['episodes'])}/{len(starts)}", flush=True)
     res["complete"] = True
@@ -225,6 +260,14 @@ def main():
     r.add_argument("--starts", required=True)
     r.add_argument("--state-pkl")
     r.add_argument("--random", action="store_true")
+    r.add_argument("--vlm", metavar="MODEL", help="Claude model id as the policy (one API call per step; "
+                   "needs ANTHROPIC_API_KEY), e.g. claude-opus-5-5")
+    r.add_argument("--vlm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
+    r.add_argument("--vlm-capture-scale", type=float, default=0.5, help="frame size: 0.5 = 900x450, 1.0 = 1800x900")
+    r.add_argument("--vlm-history", type=int, default=12, help="earlier actions of the episode shown each step")
+    r.add_argument("--vlm-log", help="per-step jsonl (action, note, serving model)")
+    r.add_argument("--no-vlm-fallback", action="store_true",
+                   help="on a safety refusal take a no-op instead of letting the API answer with its fallback model")
     r.add_argument("--stochastic", action="store_true")
     r.add_argument("--max-steps", type=int, default=600)
     r.add_argument("--seed", type=int, default=0)
@@ -235,8 +278,8 @@ def main():
     q.add_argument("--budgets", default="150,300,600")
     q.add_argument("--out", help="per-episode CSV")
     args = ap.parse_args()
-    if args.cmd == "run" and not (args.random or args.state_pkl):
-        ap.error("run needs --state-pkl or --random")
+    if args.cmd == "run" and sum(map(bool, (args.random, args.state_pkl, args.vlm))) != 1:
+        ap.error("run needs exactly one of --state-pkl, --random, --vlm")
     {"starts": cmd_starts, "run": cmd_run, "report": cmd_report}[args.cmd](args)
 
 
