@@ -49,24 +49,20 @@ ACTION_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-# The ONLY text added to the caller's prompt: what each action does. The declare
-# point is the viewer position -- the crosshair the 3D pane draws, which the 2D
-# pane is centred on (user decision 2026-11-28: crosshair = declaration).
-ACTIONS = """Available actions (reply with exactly one per step; x and y are absolute \
-pixels of the image, origin top-left):
-- move_to x y: right-click the pixel. Moves the crosshair (the viewer position) to the \
-point under it, in either pane.
-- select x y: double-click the pixel. Toggles the segment under it; a selected \
-segment's mesh is drawn in the 3D pane.
+# The ONLY text added to the caller's prompt, which ends by introducing this list:
+# what each action does. The declare point is the viewer position -- the cursor the
+# 3D pane draws, which the 2D pane is centred on (user decision 2026-11-28).
+ACTIONS = """- move_to x y: right-click image pixel (x, y), in absolute pixels from the top-left. Moves the 3D pane cursor (the viewer position) to the point under the pixel, in either pane.
+- select x y: double-click image pixel (x, y). Toggles the segment under it; a selected segment's mesh is drawn in the 3D pane.
 - rotate_3d rx ry rz: rotate the 3D view; each value is -4..4 steps of about 4.6 degrees.
 - zoom_3d amount: zoom the 3D pane, -4..4 steps; positive zooms out.
 - zoom_2d amount: zoom the 2D pane, -4..4 steps; positive zooms out.
-- declare: declare a segmentation error at the crosshair in the 3D pane."""
+- declare: declare an error at the 3D pane cursor location."""
 
 
 def system_prompt(prompt: str) -> str:
     """The caller's prompt, unmodified, followed by the action list."""
-    return prompt.rstrip() + "\n\n" + ACTIONS
+    return prompt.rstrip() + "\n" + ACTIONS
 
 
 # Image limits for coordinate-exact input (no server-side resize): Claude 4.7+

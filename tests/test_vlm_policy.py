@@ -9,7 +9,7 @@ import pytest
 from ngllib_agent.vlm_policy import ACTIONS, VLMPolicy, pixel_to_cell, system_prompt, to_multidiscrete
 from ngllib_agent.wrappers.action import ActionSpec, cell_to_pixel
 
-PROMPT = "You are a connectomic proofreading agent operating a Neuroglancer-style interface.\n"
+PROMPT = "You are a proofreading agent.\n\nThese are the available actions:\n"
 SPEC = ActionSpec(verbs=6, grid_rows=16, grid_cols=32, pane_x0=0, pane_y0=23, pane_x1=1800, pane_y1=876)
 
 
@@ -75,7 +75,7 @@ def test_act_sends_the_frame_and_returns_the_parsed_action():
     assert req["output_config"]["format"]["type"] == "json_schema" and req["output_config"]["effort"] == "medium"
     assert "thinking" not in req and "tool_choice" not in req
     kinds = [b["type"] for b in req["messages"][0]["content"]]
-    assert kinds == ["image", "text"] and req["system"][0]["text"] == PROMPT.rstrip() + "\n\n" + ACTIONS
+    assert kinds == ["image", "text"] and req["system"][0]["text"] == PROMPT.rstrip() + "\n" + ACTIONS
     assert p.stats["calls"] == 1 and p.stats["served_by"] == {"claude-opus-5-5": 1}
 
 
@@ -118,5 +118,5 @@ def test_needs_the_six_verb_space():
 def test_system_prompt_is_the_given_text_plus_the_action_list_only():
     out = system_prompt(PROMPT)
     assert out.startswith(PROMPT.rstrip()) and out.endswith(ACTIONS)
-    assert len(out) == len(PROMPT.rstrip()) + 2 + len(ACTIONS)
-    assert "crosshair in the 3D pane" in ACTIONS and "2D pane's crosshair" not in ACTIONS
+    assert len(out) == len(PROMPT.rstrip()) + 1 + len(ACTIONS)
+    assert "declare an error at the 3D pane cursor location" in ACTIONS and "2D pane's" not in ACTIONS
