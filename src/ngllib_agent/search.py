@@ -84,6 +84,9 @@ class SearchRewardConfig:
     wrong_declare_penalty: float = -0.02
     shaping_coef: float = 0.0            # 0 = off (decision 2026-12-06)
     shaping_scale_um: float = 10.0
+    # True: ANY declare ends the episode, right or wrong (one-shot evals: the
+    # agent commits once). False: only a correct declare ends it (RL training).
+    declare_terminates: bool = False
 
 
 def _pos_nm(obs) -> np.ndarray:
@@ -99,7 +102,7 @@ def make_search_termination_factory(index: TargetIndex, cfg: SearchRewardConfig)
 
     def factory(task_info: dict[str, Any]):
         def terminated_fn(obs, action, prev_obs) -> bool:
-            return _declared(action) and index.nearest(_pos_nm(obs))[0] <= eps
+            return _declared(action) and (cfg.declare_terminates or index.nearest(_pos_nm(obs))[0] <= eps)
         return terminated_fn
     return factory
 
@@ -114,7 +117,7 @@ def make_search_reward_factory(index: TargetIndex, cfg: SearchRewardConfig) -> C
     def factory(task_info: dict[str, Any]):
         def reward_fn(obs, action, prev_obs, terminated: bool) -> float:
             r = 0.0
-            if terminated:
+            if terminated and (not cfg.declare_terminates or index.nearest(_pos_nm(obs))[0] <= eps):
                 return cfg.success
             if _declared(action):
                 r += cfg.wrong_declare_penalty
@@ -228,7 +231,8 @@ def flip_search_task(cfg, *, manifest=None):
     rcfg = SearchRewardConfig(eps_um=float(rc.get("eps_um", 1.0)), success=float(rc.get("success", 1.0)),
                               wrong_declare_penalty=float(rc.get("wrong_declare_penalty", -0.02)),
                               shaping_coef=float(rc.get("shaping_coef", 0.0)),
-                              shaping_scale_um=float(rc.get("shaping_scale_um", 10.0)))
+                              shaping_scale_um=float(rc.get("shaping_scale_um", 10.0)),
+                              declare_terminates=bool(rc.get("declare_terminates", False)))
     skel = None
     if ec.get("parquet_path"):
         from .providers import FlywireSkeletonProvider

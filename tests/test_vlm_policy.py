@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ngllib_agent.vlm_policy import ACTIONS, VLMPolicy, pixel_to_cell, system_prompt, to_multidiscrete
+from ngllib_agent.vlm_policy import VLMPolicy, pixel_to_cell, to_multidiscrete
 from ngllib_agent.wrappers.action import ActionSpec, cell_to_pixel
 
 PROMPT = "You are a proofreading agent.\n\nThese are the available actions:\n"
@@ -75,7 +75,7 @@ def test_act_sends_the_frame_and_returns_the_parsed_action():
     assert req["output_config"]["format"]["type"] == "json_schema" and req["output_config"]["effort"] == "medium"
     assert "thinking" not in req and "tool_choice" not in req
     kinds = [b["type"] for b in req["messages"][0]["content"]]
-    assert kinds == ["image", "text"] and req["system"][0]["text"] == PROMPT.rstrip() + "\n" + ACTIONS
+    assert kinds == ["image", "text"] and req["system"][0]["text"] == PROMPT.strip()
     assert p.stats["calls"] == 1 and p.stats["served_by"] == {"claude-opus-5-5": 1}
 
 
@@ -85,12 +85,12 @@ def test_no_fallback_uses_the_plain_endpoint():
     assert "fallbacks" not in c.requests[0] and "betas" not in c.requests[0]
 
 
-def test_history_marks_a_declare_the_episode_survived_and_reset_clears_it():
-    c = FakeClient([("end_turn", json.dumps(act()))] * 2 + [("end_turn", json.dumps(act()))])
+def test_history_lists_earlier_actions_without_outcomes_and_reset_clears_it():
+    c = FakeClient([("end_turn", json.dumps(act(action="zoom_2d", amount=1)))] * 3)
     p = VLMPolicy(SPEC, PROMPT, client=c)
     p.act(obs()); p.act(obs())
     text = c.requests[1]["messages"][0]["content"][1]["text"]
-    assert "1: declare -> not accepted" in text and text.startswith("Step 2.")
+    assert "  1: zoom_2d 1\n" in text and "accepted" not in text and text.startswith("Step 2.")
     p.reset({"id": "main-00001"})
     p.act(obs())
     assert "earlier actions" not in c.requests[2]["messages"][0]["content"][1]["text"]
@@ -115,8 +115,9 @@ def test_needs_the_six_verb_space():
         VLMPolicy(ActionSpec(verbs=5), PROMPT, client=FakeClient([]))
 
 
-def test_system_prompt_is_the_given_text_plus_the_action_list_only():
-    out = system_prompt(PROMPT)
-    assert out.startswith(PROMPT.rstrip()) and out.endswith(ACTIONS)
-    assert len(out) == len(PROMPT.rstrip()) + 1 + len(ACTIONS)
-    assert "declare an error at the 3D pane cursor location" in ACTIONS and "2D pane's" not in ACTIONS
+def test_shipped_prompt_lists_every_action_the_schema_allows():
+    import os
+    from ngllib_agent.vlm_policy import VERBS
+    text = open(os.path.join(os.path.dirname(__file__), "..", "configs", "prompts", "search_eval.txt")).read()
+    assert all(f"- {verb}" in text for verb in VERBS)
+    assert "declare an error at the 3D pane cursor location" in text

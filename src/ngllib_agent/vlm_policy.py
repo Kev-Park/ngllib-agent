@@ -2,8 +2,8 @@
 
 The eval loop (`evaluation.rollout`) only needs `act(obs) -> MultiDiscrete`.
 Here `obs` is the RAW ngllib observation (`obs.mode: raw`): the rendered
-two-pane frame plus the viewer state. The system prompt is the caller's text plus
-the action list and nothing else; each step sends the current frame, the
+two-pane frame plus the viewer state. The system prompt is the caller's text,
+verbatim (configs/prompts/search_eval.txt lists the actions); each step sends the current frame, the
 viewer state and a short text history of the episode's earlier actions, and
 gets back ONE action as structured output, which is mapped onto the same
 6-verb MultiDiscrete space the RL policy uses -- so a VLM and a checkpoint are
@@ -48,22 +48,6 @@ ACTION_SCHEMA: dict[str, Any] = {
     "required": ["note", "action", "x", "y", "rx", "ry", "rz", "amount"],
     "additionalProperties": False,
 }
-
-# The ONLY text added to the caller's prompt, which ends by introducing this list:
-# what each action does. The declare point is the viewer position -- the cursor the
-# 3D pane draws, which the 2D pane is centred on (user decision 2026-11-28).
-ACTIONS = """- move_to x y: right-click image pixel (x, y), in absolute pixels from the top-left. Moves the 3D pane cursor (the viewer position) to the point under the pixel, in either pane.
-- select x y: double-click image pixel (x, y). Toggles the segment under it; a selected segment's mesh is drawn in the 3D pane.
-- rotate_3d rx ry rz: rotate the 3D view; each value is -4..4 steps of about 4.6 degrees.
-- zoom_3d amount: zoom the 3D pane, -4..4 steps; positive zooms out.
-- zoom_2d amount: zoom the 2D pane, -4..4 steps; positive zooms out.
-- declare: declare an error at the 3D pane cursor location."""
-
-
-def system_prompt(prompt: str) -> str:
-    """The caller's prompt, unmodified, followed by the action list."""
-    return prompt.rstrip() + "\n" + ACTIONS
-
 
 # Image limits for coordinate-exact input (no server-side resize): Claude 4.7+
 HIGH_RES = (2576, 4784)   # max long edge px, max visual tokens (28 px each)
@@ -141,7 +125,7 @@ class VLMPolicy:
         self.capture_scale, self.fallback = capture_scale, fallback
         self.max_tokens = max_tokens
         self._history: deque[str] = deque(maxlen=history)
-        self._system = system_prompt(prompt)
+        self._system = prompt.strip()       # sent verbatim: it carries the action list itself
         self._step = 0
         self._episode: str | None = None
         self._log = open(log_path, "a") if log_path else None
@@ -200,9 +184,6 @@ class VLMPolicy:
     # -- policy ------------------------------------------------------------------
 
     def act(self, obs: dict[str, Any]) -> np.ndarray:
-        if self._history and self._history[-1].endswith("declare"):
-            # the episode went on, so that declare was not within range of an error
-            self._history[-1] += " -> not accepted"
         response = self._request(obs)
         st = self.stats
         st["calls"] += 1

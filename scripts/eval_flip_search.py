@@ -125,6 +125,8 @@ def cmd_run(args):
         cfg["obs"] = {**cfg.get("obs", {}), "mode": "raw"}
         cfg["env"].update(left_pane=True, right_pane=True, image_size=None, capture_scale=args.vlm_capture_scale)
     cfg["env"]["max_episode_steps"] = args.max_steps
+    if args.terminate_on_declare:      # one-shot protocol: the first declare ends the episode
+        cfg.setdefault("reward", {})["declare_terminates"] = True
     cfg["env"]["reset_ahead"] = False
     cfg["env"]["stagger_first_episode"] = False
     starts = json.load(open(args.starts))
@@ -263,7 +265,7 @@ def main():
     r.add_argument("--vlm", metavar="MODEL", help="Claude model id as the policy (one API call per step; "
                    "needs ANTHROPIC_API_KEY), e.g. claude-opus-5-5")
     r.add_argument("--vlm-prompt", default="configs/prompts/search_eval.txt",
-                   help="system prompt text; the action list is appended and nothing else")
+                   help="system prompt, sent verbatim (it lists the actions itself)")
     r.add_argument("--vlm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--vlm-capture-scale", type=float, default=0.5, help="frame size: 0.5 = 900x450, 1.0 = 1800x900")
     r.add_argument("--vlm-history", type=int, default=12, help="earlier actions of the episode shown each step")
@@ -272,6 +274,8 @@ def main():
                    help="on a safety refusal take a no-op instead of letting the API answer with its fallback model")
     r.add_argument("--stochastic", action="store_true")
     r.add_argument("--max-steps", type=int, default=600)
+    r.add_argument("--terminate-on-declare", action="store_true",
+                   help="any declare ends the episode, right or wrong (default: only a correct one does)")
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--shard", help="k/n: run every n-th start from k")
     r.add_argument("--output", required=True)

@@ -52,6 +52,16 @@ def test_wrong_declare_is_penalised_and_continues(factories):
     assert not t and rew(o, {"declare": 1}, o, t) == pytest.approx(-0.02)
 
 
+def test_declare_terminates_ends_on_a_wrong_declare_with_the_penalty():
+    idx = TargetIndex(TARGET_NM[None, :])
+    cfg = SearchRewardConfig(eps_um=1.0, declare_terminates=True)
+    term, rew = make_search_termination_factory(idx, cfg)({}), make_search_reward_factory(idx, cfg)({})
+    far, on = obs_at(TARGET_NM + [5000.0, 0, 0]), obs_at(TARGET_NM + [500.0, 0, 0])
+    assert term(far, {"declare": 1}, far) and rew(far, {"declare": 1}, far, True) == pytest.approx(-0.02)
+    assert term(on, {"declare": 1}, on) and rew(on, {"declare": 1}, on, True) == 1.0
+    assert not term(on, {"action_type": 3}, on)          # only a declare ends it
+
+
 def test_non_declare_steps_are_free_without_shaping(factories):
     term, rew, _ = factories
     o = obs_at(TARGET_NM)                            # even ON the target
