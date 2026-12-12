@@ -40,15 +40,24 @@ class FakeClient:
 
     def __init__(self, replies):
         self.replies, self.requests = list(replies), []
-        self.messages = SimpleNamespace(create=self._create)
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(stream=self._stream)
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
 
-    def _create(self, **kw):
+    def _stream(self, **kw):
         self.requests.append(kw)
         stop, text = self.replies.pop(0)
         content = [SimpleNamespace(type="thinking", thinking="")] + ([SimpleNamespace(type="text", text=text)] if text else [])
-        return SimpleNamespace(stop_reason=stop, content=content, model=kw["model"],
-                               usage=SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=0))
+        final = SimpleNamespace(stop_reason=stop, content=content, model=kw["model"],
+                                usage=SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=0))
+
+        class Stream:
+            def __enter__(self):
+                return SimpleNamespace(get_final_message=lambda: final)
+
+            def __exit__(self, *exc):
+                return False
+
+        return Stream()
 
 
 def obs():

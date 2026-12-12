@@ -155,7 +155,7 @@ class VLMPolicy:
 
     def __init__(self, spec: ActionSpec, *, model: str = "claude-opus-5-5", effort: str = "medium",
                  capture_scale: float = 0.5, eps_um: float = 1.0, history: int = 12,
-                 fallback: bool = True, max_tokens: int = 16000, log_path: str | None = None,
+                 fallback: bool = True, max_tokens: int = 64000, log_path: str | None = None,
                  client: Any = None):
         if spec.verbs != 6:
             raise ValueError("VLMPolicy drives the 6-verb search action space (action.verbs: 6)")
@@ -164,7 +164,8 @@ class VLMPolicy:
         if client is None:
             import anthropic   # optional dependency: only VLM evals need it
 
-            client = anthropic.Anthropic(max_retries=5)
+            # a high-effort step can think for minutes: long timeout, streamed replies
+            client = anthropic.Anthropic(max_retries=5, timeout=1800.0)
         self.client, self.spec, self.model, self.effort = client, spec, model, effort
         self.capture_scale, self.eps_um, self.fallback = capture_scale, eps_um, fallback
         self.max_tokens = max_tokens
@@ -222,9 +223,11 @@ class VLMPolicy:
             messages=[{"role": "user", "content": [self._image_block(image),
                                                    {"type": "text", "text": self._user_text(obs)}]}],
         )
-        if self.fallback:
-            return self.client.beta.messages.create(betas=[self.FALLBACK_BETA], fallbacks="default", **kwargs)
-        return self.client.messages.create(**kwargs)
+        # streamed: max_tokens is sized for max-effort thinking, which would time out unstreamed
+        stream = (self.client.beta.messages.stream(betas=[self.FALLBACK_BETA], fallbacks="default", **kwargs)
+                  if self.fallback else self.client.messages.stream(**kwargs))
+        with stream as s:
+            return s.get_final_message()
 
     # -- policy ------------------------------------------------------------------
 
