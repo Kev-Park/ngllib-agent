@@ -38,7 +38,9 @@ if [ -d /scratch/kp0374/tools/anthropic ]; then export PYTHONPATH=$PYTHONPATH:/s
 GT=""
 [ "$NPROBE" -gt 0 ] && GT="--gate-train $B/gate_train.parquet"
 S=$OUT/starts_$TAG.json
-[ -f "$S" ] || $PY scripts/eval_flip_search.py starts --n "$N" --n-probe "$NPROBE" $GT --out "$S"
+# UNIFORM_FRAC: share of starts at a random point on a random neuron (no error-anchored
+# spawn); 1.0 = no initialization help at all. Only used when the TAG's starts are first made.
+[ -f "$S" ] || $PY scripts/eval_flip_search.py starts --n "$N" --n-probe "$NPROBE" $GT   --uniform-frac "${UNIFORM_FRAC:-0.3}" --out "$S"
 R=$OUT/result_${TAG}_${NAME}.json
 $PY scripts/eval_flip_search.py run --starts "$S" $POLICY --max-steps "$STEPS" --output "$R" 2>&1 \
   | grep -vE "WARNING|Warning"

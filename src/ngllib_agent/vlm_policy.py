@@ -2,13 +2,14 @@
 
 The eval loop (`evaluation.rollout`) only needs `act(obs) -> MultiDiscrete`.
 Here `obs` is the RAW ngllib observation (`obs.mode: raw`): the rendered
-two-pane frame plus the viewer state. Each step sends the current frame, the
+two-pane frame plus the viewer state. The system prompt is the caller's text plus
+the action list and nothing else; each step sends the current frame, the
 viewer state and a short text history of the episode's earlier actions, and
 gets back ONE action as structured output, which is mapped onto the same
 6-verb MultiDiscrete space the RL policy uses -- so a VLM and a checkpoint are
 scored on identical starts, actions and rewards.
 
-    policy = VLMPolicy(spec, model="claude-opus-5-5")
+    policy = VLMPolicy(spec, prompt_text, model="claude-fable-5-2", effort="max")
     action = policy.act(obs)          # obs["image"]: H x W x 3 uint8
 
 Credentials come from the environment (ANTHROPIC_API_KEY); nothing here reads
@@ -48,51 +49,25 @@ ACTION_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-SYSTEM = """\
-You are operating a Neuroglancer-style viewer of the FlyWire fruit-fly brain \
-(electron microscopy with an automatic neuron segmentation). The segmentation here \
-contains mistakes that human proofreaders once corrected and that have been put back, \
-usually one within tens of micrometres of where you start. Each is one of:
+# The ONLY text added to the caller's prompt: what each action does. The declare
+# point is the viewer position -- the crosshair the 3D pane draws, which the 2D
+# pane is centred on (user decision 2026-11-28: crosshair = declaration).
+ACTIONS = """Available actions (reply with exactly one per step; x and y are absolute \
+pixels of the image, origin top-left):
+- move_to x y: right-click the pixel. Moves the crosshair (the viewer position) to the \
+point under it, in either pane.
+- select x y: double-click the pixel. Toggles the segment under it; a selected \
+segment's mesh is drawn in the 3D pane.
+- rotate_3d rx ry rz: rotate the 3D view; each value is -4..4 steps of about 4.6 degrees.
+- zoom_3d amount: zoom the 3D pane, -4..4 steps; positive zooms out.
+- zoom_2d amount: zoom the 2D pane, -4..4 steps; positive zooms out.
+- declare: declare a segmentation error at the crosshair in the 3D pane."""
 
-- a false merge: two different neurons drawn as one segment (one colour continues \
-across a membrane it should stop at, or a body suddenly takes on a second neuron's \
-branch), or
-- a false split: one neuron cut into two segments (the colour changes partway along a \
-process with no membrane between the two colours).
 
-Your job is to find one such mistake, put the 2D pane's crosshair on it, and declare it. \
-A declare counts when the crosshair is within {eps_um:g} micrometre of the mistake; the \
-episode then ends in success. A declare anywhere else costs a small penalty and the \
-episode continues, so declare when you have a specific reason, not to probe. You have \
-a limited number of steps.
+def system_prompt(prompt: str) -> str:
+    """The caller's prompt, unmodified, followed by the action list."""
+    return prompt.rstrip() + "\n\n" + ACTIONS
 
-THE IMAGE ({width}x{height} px, origin top-left, x right, y down)
-- Left half (x < {half}): the 2D pane. One electron-microscopy section, every segment \
-tinted its own colour. The red/green crosshair at its centre marks your current \
-position; this is the point a declare refers to.
-- Right half (x >= {half}): the 3D pane. Meshes of the segments you have selected, with \
-the current section drawn as a plane through them. Empty until you select something.
-- The thin strip at the very top is a toolbar; do not click it.
-
-ACTIONS (exactly one per step)
-- move_to x y: jump the view to that point. In the 2D pane this recentres the section \
-on the pixel. In the 3D pane it jumps to the mesh surface under the pixel, which is how \
-you move ALONG a neuron and change depth (sections are stacked along z).
-- select x y: toggle the segment under the pixel (2D or 3D pane). A selected segment \
-gets its mesh drawn in the 3D pane; selecting it again hides it.
-- rotate_3d rx ry rz: turn the 3D camera, each in -4..4 steps of about 4.6 degrees. \
-The 2D pane does not change.
-- zoom_3d amount: -4..4 steps; positive zooms the 3D pane out, negative in.
-- zoom_2d amount: -4..4 steps; positive widens the 2D pane's field of view, negative \
-narrows it.
-- declare: state that the mistake is at the 2D crosshair.
-
-Give pixel coordinates as absolute pixels of the image you are shown. Fill every field; \
-use 0 for the ones your action does not use. Keep `note` to one short sentence.
-
-After a move the panes may take a step or two to finish loading; if a pane looks \
-unchanged or half-drawn right after a move, a small harmless action (for example \
-zoom_3d with amount 0) lets it catch up."""
 
 # Image limits for coordinate-exact input (no server-side resize): Claude 4.7+
 HIGH_RES = (2576, 4784)   # max long edge px, max visual tokens (28 px each)
@@ -153,8 +128,8 @@ class VLMPolicy:
     NOOP = {"note": "", "action": "zoom_3d", "x": 0, "y": 0, "rx": 0, "ry": 0, "rz": 0, "amount": 0}
     FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-    def __init__(self, spec: ActionSpec, *, model: str = "claude-opus-5-5", effort: str = "medium",
-                 capture_scale: float = 0.5, eps_um: float = 1.0, history: int = 12,
+    def __init__(self, spec: ActionSpec, prompt: str, *, model: str = "claude-opus-5-5", effort: str = "medium",
+                 capture_scale: float = 0.5, history: int = 12,
                  fallback: bool = True, max_tokens: int = 64000, log_path: str | None = None,
                  client: Any = None):
         if spec.verbs != 6:
@@ -167,10 +142,10 @@ class VLMPolicy:
             # a high-effort step can think for minutes: long timeout, streamed replies
             client = anthropic.Anthropic(max_retries=5, timeout=1800.0)
         self.client, self.spec, self.model, self.effort = client, spec, model, effort
-        self.capture_scale, self.eps_um, self.fallback = capture_scale, eps_um, fallback
+        self.capture_scale, self.fallback = capture_scale, fallback
         self.max_tokens = max_tokens
         self._history: deque[str] = deque(maxlen=history)
-        self._system: str | None = None
+        self._system = system_prompt(prompt)
         self._step = 0
         self._episode: str | None = None
         self._log = open(log_path, "a") if log_path else None
@@ -211,9 +186,6 @@ class VLMPolicy:
 
     def _request(self, obs: dict[str, Any]):
         image = np.asarray(obs["image"])
-        if self._system is None:
-            h, w = image.shape[:2]
-            self._system = SYSTEM.format(eps_um=self.eps_um, width=w, height=h, half=w // 2)
         kwargs: dict[str, Any] = dict(
             model=self.model, max_tokens=self.max_tokens,
             # frozen system prompt first: the only part shared by every step (it caches
@@ -233,8 +205,8 @@ class VLMPolicy:
 
     def act(self, obs: dict[str, Any]) -> np.ndarray:
         if self._history and self._history[-1].endswith("declare"):
-            # the episode went on, so that declare was not within range of a mistake
-            self._history[-1] += " -> no mistake within range there"
+            # the episode went on, so that declare was not within range of an error
+            self._history[-1] += " -> not accepted"
         response = self._request(obs)
         st = self.stats
         st["calls"] += 1

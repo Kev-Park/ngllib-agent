@@ -149,9 +149,9 @@ def cmd_run(args):
     if args.vlm:
         from ngllib_agent.env_build import action_spec_from_config
         from ngllib_agent.vlm_policy import VLMPolicy
-        policy = VLMPolicy(action_spec_from_config(cfg["action"]), model=args.vlm, effort=args.vlm_effort,
+        policy = VLMPolicy(action_spec_from_config(cfg["action"]), open(args.vlm_prompt).read(),
+                           model=args.vlm, effort=args.vlm_effort,
                            capture_scale=args.vlm_capture_scale, history=args.vlm_history,
-                           eps_um=float(cfg.get("reward", {}).get("eps_um", 1.0)),
                            fallback=not args.no_vlm_fallback, log_path=args.vlm_log)
     elif args.random:
         policy = RandomPolicy(env.action_space)
@@ -168,7 +168,7 @@ def cmd_run(args):
         res["episodes"].append(ep)
         if args.vlm:
             st = policy.stats
-            res["vlm"] = dict(model=args.vlm, effort=args.vlm_effort, capture_scale=args.vlm_capture_scale,
+            res["vlm"] = dict(model=args.vlm, effort=args.vlm_effort, prompt=os.path.abspath(args.vlm_prompt), capture_scale=args.vlm_capture_scale,
                               history=args.vlm_history, fallback=not args.no_vlm_fallback, served_by=st["served_by"],
                               **{k: v + usage_before.get(k, 0) for k, v in st.items() if isinstance(v, int)})
             atomic_json(res, args.output)
@@ -262,6 +262,8 @@ def main():
     r.add_argument("--random", action="store_true")
     r.add_argument("--vlm", metavar="MODEL", help="Claude model id as the policy (one API call per step; "
                    "needs ANTHROPIC_API_KEY), e.g. claude-opus-5-5")
+    r.add_argument("--vlm-prompt", default="configs/prompts/search_eval.txt",
+                   help="system prompt text; the action list is appended and nothing else")
     r.add_argument("--vlm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--vlm-capture-scale", type=float, default=0.5, help="frame size: 0.5 = 900x450, 1.0 = 1800x900")
     r.add_argument("--vlm-history", type=int, default=12, help="earlier actions of the episode shown each step")
