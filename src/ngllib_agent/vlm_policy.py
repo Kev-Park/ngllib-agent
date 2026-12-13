@@ -30,6 +30,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 from typing import Any
 
@@ -125,7 +126,7 @@ class VLMPolicy:
 
     def __init__(self, spec: ActionSpec, prompt: str, *, model: str = "claude-opus-5-5", effort: str = "medium",
                  capture_scale: float = 0.5, max_tokens: int = 64000, file_ttl_s: int = 86400,
-                 log_path: str | None = None, client: Any = None):
+                 log_path: str | None = None, frame_dir: str | None = None, client: Any = None):
         if spec.verbs != 6:
             raise ValueError("VLMPolicy drives the 6-verb search action space (action.verbs: 6)")
         if spec.split_click_heads:
@@ -143,6 +144,9 @@ class VLMPolicy:
         self._step = 0
         self._episode: str | None = None
         self._log = open(log_path, "a") if log_path else None
+        self._frame_dir = frame_dir        # keep what the model saw, next to its replies
+        if frame_dir:
+            os.makedirs(frame_dir, exist_ok=True)
         self.stats: dict[str, Any] = {"calls": 0, "invalid": 0, "refusals": 0, "input_tokens": 0,
                                       "output_tokens": 0, "cache_read_input_tokens": 0,
                                       "cache_creation_input_tokens": 0}
@@ -167,6 +171,9 @@ class VLMPolicy:
             raise ValueError(f"frame {w}x{h} would be resized by the API; lower env.capture_scale")
         buf = io.BytesIO()
         Image.fromarray(np.ascontiguousarray(image[..., :3])).save(buf, format="PNG")
+        if self._frame_dir:
+            with open(os.path.join(self._frame_dir, f"{self._episode or 'episode'}_{self._step:04d}.png"), "wb") as f:
+                f.write(buf.getvalue())
         uploaded = self.client.files.upload(file=(f"step_{self._step:04d}.png", buf.getvalue(), "image/png"),
                                             expires_in_seconds=self.file_ttl_s)
         return {"type": "image", "source": {"type": "file", "file_id": uploaded.id}}

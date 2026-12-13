@@ -153,7 +153,8 @@ def cmd_run(args):
         from ngllib_agent.vlm_policy import VLMPolicy
         policy = VLMPolicy(action_spec_from_config(cfg["action"]), open(args.vlm_prompt).read(),
                            model=args.vlm, effort=args.vlm_effort,
-                           capture_scale=args.vlm_capture_scale, log_path=args.vlm_log)
+                           capture_scale=args.vlm_capture_scale, log_path=args.vlm_log,
+                           frame_dir=args.vlm_frames)
     elif args.random:
         policy = RandomPolicy(env.action_space)
     else:
@@ -266,6 +267,7 @@ def main():
                    help="system prompt, sent verbatim (it lists the actions itself)")
     r.add_argument("--vlm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--vlm-capture-scale", type=float, default=0.5, help="frame size: 0.5 = 900x450, 1.0 = 1800x900")
+    r.add_argument("--vlm-frames", help="directory for the frames sent to the model (PNG per step)")
     r.add_argument("--vlm-log", help="per-step jsonl (parsed action, raw reply, tokens)")
     r.add_argument("--stochastic", action="store_true")
     r.add_argument("--max-steps", type=int, default=600)
