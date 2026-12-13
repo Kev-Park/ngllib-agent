@@ -153,8 +153,7 @@ def cmd_run(args):
         from ngllib_agent.vlm_policy import VLMPolicy
         policy = VLMPolicy(action_spec_from_config(cfg["action"]), open(args.vlm_prompt).read(),
                            model=args.vlm, effort=args.vlm_effort,
-                           capture_scale=args.vlm_capture_scale, history=args.vlm_history,
-                           fallback=not args.no_vlm_fallback, log_path=args.vlm_log)
+                           capture_scale=args.vlm_capture_scale, log_path=args.vlm_log)
     elif args.random:
         policy = RandomPolicy(env.action_space)
     else:
@@ -171,7 +170,6 @@ def cmd_run(args):
         if args.vlm:
             st = policy.stats
             res["vlm"] = dict(model=args.vlm, effort=args.vlm_effort, prompt=os.path.abspath(args.vlm_prompt), capture_scale=args.vlm_capture_scale,
-                              history=args.vlm_history, fallback=not args.no_vlm_fallback, served_by=st["served_by"],
                               **{k: v + usage_before.get(k, 0) for k, v in st.items() if isinstance(v, int)})
             atomic_json(res, args.output)
             print(f"[run] {len(res['episodes'])}/{len(starts)} steps={ep['steps']} return={ep['episode_return']:+.2f} "
@@ -268,10 +266,7 @@ def main():
                    help="system prompt, sent verbatim (it lists the actions itself)")
     r.add_argument("--vlm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--vlm-capture-scale", type=float, default=0.5, help="frame size: 0.5 = 900x450, 1.0 = 1800x900")
-    r.add_argument("--vlm-history", type=int, default=12, help="earlier actions of the episode shown each step")
-    r.add_argument("--vlm-log", help="per-step jsonl (action, note, serving model)")
-    r.add_argument("--no-vlm-fallback", action="store_true",
-                   help="on a safety refusal take a no-op instead of letting the API answer with its fallback model")
+    r.add_argument("--vlm-log", help="per-step jsonl (parsed action, raw reply, tokens)")
     r.add_argument("--stochastic", action="store_true")
     r.add_argument("--max-steps", type=int, default=600)
     r.add_argument("--terminate-on-declare", action="store_true",
