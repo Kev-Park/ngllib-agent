@@ -134,7 +134,7 @@ def cmd_run(args):
         k, n = (int(x) for x in args.shard.split("/"))
         starts = starts[k::n]
     if args.only:
-        want = args.only.split(",")
+        want = args.only.replace("+", ",").split(",")      # "+" survives sbatch --export, which splits on commas
         by_id = {str(s["id"]): s for s in starts}
         starts = [by_id[i] for i in want]          # KeyError names a start that is not in the set
     name = args.state_pkl or (f"vlm:{args.vlm}" if args.vlm else "random")
@@ -279,7 +279,7 @@ def main():
                    help="any declare ends the episode, right or wrong (default: only a correct one does)")
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--shard", help="k/n: run every n-th start from k")
-    r.add_argument("--only", help="comma-separated start ids to run, in this order")
+    r.add_argument("--only", help="start ids to run, in this order, separated by + or ,")
     r.add_argument("--vlm-reasoning", action="store_true",
                    help="log a summary of the model's thinking per step (does not change the prompt)")
     r.add_argument("--output", required=True)

@@ -16,6 +16,7 @@
 #   sbatch scripts/eval_flip_search.slurm                 -> random-policy smoke
 #   sbatch --export=ALL,TAG=v1,N=400,NPROBE=100,STEPS=600,POLICY="--state-pkl <ckpt.pkl>" ...
 #   VLM: --export=ALL,TAG=v1,STEPS=100,NAME=opus55,POLICY="--vlm claude-opus-5-5 --vlm-log <out>.jsonl"
+#   NOTE: sbatch --export splits on commas -- nothing inside POLICY may contain one (use + in --only).
 # NPROBE > 0 needs local_bank/gate_train.parquet. Starts are frozen per TAG:
 # generated once, reused by every later run with the same TAG.
 set -eu
