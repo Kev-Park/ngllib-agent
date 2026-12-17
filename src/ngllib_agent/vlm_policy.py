@@ -126,7 +126,8 @@ class VLMPolicy:
 
     def __init__(self, spec: ActionSpec, prompt: str, *, model: str = "claude-opus-5-5", effort: str = "medium",
                  capture_scale: float = 0.5, max_tokens: int = 64000, file_ttl_s: int = 86400,
-                 log_path: str | None = None, frame_dir: str | None = None, client: Any = None):
+                 log_path: str | None = None, frame_dir: str | None = None, reasoning: bool = False,
+                 client: Any = None):
         if spec.verbs != 6:
             raise ValueError("VLMPolicy drives the 6-verb search action space (action.verbs: 6)")
         if spec.split_click_heads:
@@ -145,6 +146,9 @@ class VLMPolicy:
         self._episode: str | None = None
         self._log = open(log_path, "a") if log_path else None
         self._frame_dir = frame_dir        # keep what the model saw, next to its replies
+        # reasoning: ask the API for a readable SUMMARY of the model's thinking and log it per step.
+        # Thinking happens either way; this only makes it visible, the prompt is untouched.
+        self._reasoning = reasoning
         if frame_dir:
             os.makedirs(frame_dir, exist_ok=True)
         self.stats: dict[str, Any] = {"calls": 0, "invalid": 0, "refusals": 0, "input_tokens": 0,
@@ -184,6 +188,7 @@ class VLMPolicy:
         with self.client.messages.stream(
                 model=self.model, max_tokens=self.max_tokens, system=self._system,
                 output_config={"effort": self.effort}, cache_control={"type": "ephemeral"},
+                **({"thinking": {"type": "adaptive", "display": "summarized"}} if self._reasoning else {}),
                 messages=self._messages) as stream:
             return stream.get_final_message()
 
@@ -222,6 +227,8 @@ class VLMPolicy:
             self._log.write(json.dumps({"episode": self._episode, "step": self._step, "action": list(action),
                                         "md": md.tolist(), "problem": problem, "model": response.model,
                                         "stop_reason": response.stop_reason, "reply": text[-4000:],
+                                        "reasoning": " ".join(getattr(b, "thinking", "") or "" for b in response.content
+                                                              if b.type == "thinking").strip()[-12000:],
                                         "output_tokens": int(getattr(response.usage, "output_tokens", 0) or 0)}) + "\n")
             self._log.flush()
         return md

@@ -133,6 +133,10 @@ def cmd_run(args):
     if args.shard:
         k, n = (int(x) for x in args.shard.split("/"))
         starts = starts[k::n]
+    if args.only:
+        want = args.only.split(",")
+        by_id = {str(s["id"]): s for s in starts}
+        starts = [by_id[i] for i in want]          # KeyError names a start that is not in the set
     name = args.state_pkl or (f"vlm:{args.vlm}" if args.vlm else "random")
     res = dict(checkpoint=name, stochastic=args.stochastic, max_steps=args.max_steps,
                starts=os.path.abspath(args.starts), verbs=int(cfg["action"]["verbs"]),
@@ -154,7 +158,7 @@ def cmd_run(args):
         policy = VLMPolicy(action_spec_from_config(cfg["action"]), open(args.vlm_prompt).read(),
                            model=args.vlm, effort=args.vlm_effort,
                            capture_scale=args.vlm_capture_scale, log_path=args.vlm_log,
-                           frame_dir=args.vlm_frames)
+                           frame_dir=args.vlm_frames, reasoning=args.vlm_reasoning)
     elif args.random:
         policy = RandomPolicy(env.action_space)
     else:
@@ -275,6 +279,9 @@ def main():
                    help="any declare ends the episode, right or wrong (default: only a correct one does)")
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--shard", help="k/n: run every n-th start from k")
+    r.add_argument("--only", help="comma-separated start ids to run, in this order")
+    r.add_argument("--vlm-reasoning", action="store_true",
+                   help="log a summary of the model's thinking per step (does not change the prompt)")
     r.add_argument("--output", required=True)
     q = sub.choices["report"]
     q.add_argument("--result", required=True)

@@ -143,3 +143,16 @@ def test_shipped_prompt_lists_every_action_and_how_to_write_it():
     text = open(os.path.join(os.path.dirname(__file__), "..", "configs", "prompts", "search_eval.txt")).read()
     assert all(f"- {verb}" in text for verb in VERBS)
     assert "last line" in text and parse_action(text.split("for example")[1].split("`")[1]) is not None
+
+
+def test_reasoning_asks_for_thinking_summaries_and_logs_them(tmp_path):
+    import json
+    c = FakeClient([("end_turn", "declare")])
+    log = tmp_path / "steps.jsonl"
+    p = VLMPolicy(SPEC, PROMPT, client=c, reasoning=True, log_path=str(log))
+    p.act(obs())
+    assert c.requests[0]["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert "reasoning" in json.loads(log.read_text().splitlines()[0])
+    c2 = FakeClient([("end_turn", "declare")])
+    VLMPolicy(SPEC, PROMPT, client=c2).act(obs())
+    assert "thinking" not in c2.requests[0]                 # off by default: request unchanged
