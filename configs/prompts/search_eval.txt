@@ -15,4 +15,13 @@ The actions are discretized:
 - zoom_2d: one step changes xs_scale by 0.25.
 - Step values outside -4..4 are clamped to that range.
 
+About the interface:
+- The left half of the image is the 2D EM section; the right half is the 3D view, which shows meshes only for selected segments.
+- With no segment selected, every segment in the 2D pane is coloured. Once a segment is selected, the selected segments stay fully coloured and the rest are dimmed.
+- A segment has the same colour in the 2D pane and the 3D view.
+- Selecting a segment only changes what is displayed; it does not change the segmentation and is not a declaration.
+- position is given in voxels of 4 x 4 x 40 nanometres (x, y, z).
+- After a move, the 2D pane usually updates one step later: the image returned right after a move often still shows the previous section. The 3D view moves immediately, but a newly selected segment's mesh can take a step to appear.
+- No human reference or correctness feedback is available during this evaluation.
+
 Reply with exactly one action per turn, written on the last line of your reply as the action name followed by its integer arguments separated by spaces, for example `move_to 412 230`, `rotate_3d 1 0 -2`, `zoom_2d 2` or `declare`.
