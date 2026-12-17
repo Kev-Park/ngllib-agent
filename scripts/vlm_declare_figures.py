@@ -199,6 +199,9 @@ def panel3d(sets, p, q, title, oblique):
             continue
         keep = (np.abs(pts - mid) <= half * 1.6).all(1)
         u, v, depth = project(pts[keep])
+        # the orange / green meshes lie ON the cyan one where they are the same surface:
+        # pull them a little toward the viewer so they are not speckled away
+        depth = depth - {ORANGE: 400.0, GREEN: 800.0}.get(colour, 0.0)
         us.append(u); vs.append(v); ds.append(depth); cs.append(np.tile(np.asarray(colour, np.float32), (len(u), 1)))
     if us:
         u, v, depth, col = np.concatenate(us), np.concatenate(vs), np.concatenate(ds), np.concatenate(cs)
@@ -237,9 +240,13 @@ def row(world, site, p, declare_label, eps_nm, heading):
         sets = [(world.mesh_points(site.drawn_as), CYAN), (world.mesh_points(site.atom_new, drawn_world=False), ORANGE)]
     else:                     # the neuron without the piece, and the cut-off piece
         sets = [(world.mesh_points(site.atom_new), CYAN), (world.mesh_points(site.drawn_as), ORANGE)]
+    missing = ""
     if declare_label and declare_label not in (site.drawn_as, site.atom_new):
-        sets.insert(0, (world.mesh_points(declare_label), GREEN))
-    c = panel3d(sets, p, q, "3D OBLIQUE: white = declare, magenta = error location", oblique=True)
+        under = world.mesh_points(declare_label)
+        sets.append((under, GREEN))
+        if under is None or not len(under):
+            missing = "   [no mesh found for the segment under the declare]"
+    c = panel3d(sets, p, q, "3D OBLIQUE: white = declare, magenta = error location" + missing, oblique=True)
     e = panel3d(sets, p, q, "3D TOP (looking down the section axis)", oblique=False)
     delta = (q - p) / 1000.0
     text = [heading,
