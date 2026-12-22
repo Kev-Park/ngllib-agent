@@ -73,7 +73,7 @@ def cmd_starts(args):
     from ngllib_agent.search import FlipSearchProvider, TargetIndex, load_targets
     cfg = eval_overrides(load_cfg(args.config, args.set), args.gate_eval)
     sc, sp = cfg["search"], cfg["search"].get("spawn", {})
-    sites_e, pts_e, _ = load_targets(sc["sites"], sc["gate"], "eval")
+    sites_e, pts_e, owner_e = load_targets(sc["sites"], sc["gate"], "eval")
     idx_e = TargetIndex(pts_e)
     skel = None
     if cfg["env"].get("parquet_path"):
@@ -89,6 +89,22 @@ def cmd_starts(args):
     for i in range(args.n):
         st, info = main(rng, None)
         starts.append({"id": f"main-{i:05d}", "state": st, "task_info": {**info, "set": "main"}})
+    # POSITIVE CONTROL: starts placed AT an error (within the success radius), alternating
+    # false merges and false splits; the view is drawn as for any other start.
+    from ngllib_agent.search import VOXEL_NM
+    false_merge = (sites_e["drawn_as"] != sites_e["atom_old"]).to_numpy()
+    for i in range(args.at_site):
+        j = int(rng.choice(np.flatnonzero(false_merge == (i % 2 == 0))))
+        row, own = sites_e.iloc[j], pts_e[owner_e == j]
+        q = own[np.linalg.norm(own - [row.cx, row.cy, row.cz], axis=1).argmin()]      # its most central edit point
+        ang = rng.uniform(0, 2 * np.pi)
+        p = q + args.at_site_offset_um * 1000.0 * np.array([np.cos(ang), np.sin(ang), 0.0])
+        st, _ = main(rng, None)
+        st["position"] = (p / VOXEL_NM).tolist()
+        starts.append({"id": f"site-{i:05d}", "state": st, "task_info": {
+            "spawn": "at_site", "set": "main", "anchor_site": int(row.site_id),
+            "error_type": "false merge" if false_merge[j] else "false split",
+            "nearest_target_um": idx_e.nearest(p)[0] / 1000}})
     if args.n_probe:
         sites_t, _, _ = load_targets(sc["sites"], args.gate_train, "train")
         # anchors at TRAIN sites; eps-rejection still against the EVAL targets
@@ -259,6 +275,8 @@ def main():
     s.add_argument("--n", type=int, default=400)
     s.add_argument("--n-probe", type=int, default=100)
     s.add_argument("--uniform-frac", type=float, default=0.3)
+    s.add_argument("--at-site", type=int, default=0, help="positive-control starts placed at an error's edit point")
+    s.add_argument("--at-site-offset-um", type=float, default=0.3, help="in-plane offset of those starts from the edit point")
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--out", required=True)
     r = sub.choices["run"]
