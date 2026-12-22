@@ -6,7 +6,7 @@ Strict no-help protocol. The model gets exactly two things:
     actions and how to write them -- configs/prompts/search_eval.txt);
   * one user turn per env step holding that step's outputs and nothing else:
     the observation (the rendered frame and the viewer-state arrays), the
-    reward and the terminated / truncated flags.
+    viewer's JSON state, the reward and the terminated / truncated flags.
 
 The episode is one growing conversation, so the model's memory is its own
 earlier replies and the earlier step outputs -- no summaries or hints are
@@ -14,8 +14,9 @@ written for it. Its reply is free text; the action is read from the last line
 and mapped onto the 6-verb MultiDiscrete space the RL policy uses, so a VLM
 and a checkpoint are scored on identical starts, actions and rewards.
 
-`info` is NOT passed on: the task's `info` carries the distance to the nearest
-error, which is the answer.
+Of `info`, only `json_state` (the viewer's Neuroglancer state, which adds the
+selected segments) is passed on: `info["task_info"]` carries the distance to
+the nearest error, which is the answer.
 
     policy = VLMPolicy(spec, prompt_text, model="claude-fable-5-2", effort="max")
     policy.reset(start); action = policy.act(obs); policy.observe(reward, terminated, truncated)
@@ -98,7 +99,8 @@ def to_multidiscrete(name: str, args: list[int], spec: ActionSpec, capture_scale
     return np.asarray(out, dtype=np.int64)
 
 
-def step_text(obs: dict[str, Any], outcome: tuple[float, bool, bool] | None) -> str:
+def step_text(obs: dict[str, Any], outcome: tuple[float, bool, bool] | None,
+              json_state: dict[str, Any] | None = None) -> str:
     """The env.step outputs as text (the image is attached beside it). After
     reset there is no reward or flag yet, so only the observation is listed."""
     def arr(v):
@@ -106,11 +108,22 @@ def step_text(obs: dict[str, Any], outcome: tuple[float, bool, bool] | None) -> 
 
     lines = ["observation:", "  image: (attached)"]
     lines += [f"  {k}: {arr(obs[k])}" for k in ("position", "xs_scale", "orientation", "proj_scale") if k in obs]
+    if json_state is not None:      # the viewer's own state (info["json_state"]): adds the selected segments
+        lines.append("json_state: " + json.dumps(_rounded(json_state), sort_keys=True))
     if outcome is not None:
         reward, terminated, truncated = outcome
         lines += [f"reward: {reward:g}", f"terminated: {str(bool(terminated)).lower()}",
                   f"truncated: {str(bool(truncated)).lower()}"]
     return "\n".join(lines)
+
+
+def _rounded(value):
+    """Floats to 4 decimals, recursively, so the state stays readable."""
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_rounded(v) for v in value]
+    return round(value, 4) if isinstance(value, float) else value
 
 
 class VLMPolicy:
@@ -142,6 +155,7 @@ class VLMPolicy:
         self._system = prompt.strip()       # sent verbatim
         self._messages: list[dict[str, Any]] = []
         self._outcome: tuple[float, bool, bool] | None = None
+        self._json_state: dict[str, Any] | None = None
         self._step = 0
         self._episode: str | None = None
         self._log = open(log_path, "a") if log_path else None
@@ -157,13 +171,16 @@ class VLMPolicy:
 
     # -- episode bookkeeping (evaluation.rollout calls these) ------------------
 
-    def reset(self, start: dict[str, Any] | None = None) -> None:
+    def reset(self, start: dict[str, Any] | None = None, info: dict[str, Any] | None = None) -> None:
         self._messages, self._outcome, self._step = [], None, 0
+        self._json_state = (info or {}).get("json_state")
         self._episode = str(start["id"]) if start else None
 
-    def observe(self, reward: float, terminated: bool, truncated: bool) -> None:
+    def observe(self, reward: float, terminated: bool, truncated: bool, info: dict[str, Any] | None = None) -> None:
         """The rest of env.step's outputs, for the next user turn."""
         self._outcome = (float(reward), bool(terminated), bool(truncated))
+        # ONLY the viewer state from info: info["task_info"] holds the distance to the nearest error
+        self._json_state = (info or {}).get("json_state")
 
     # -- request ---------------------------------------------------------------
 
@@ -197,7 +214,7 @@ class VLMPolicy:
     def act(self, obs: dict[str, Any]) -> np.ndarray:
         self._messages.append({"role": "user", "content": [
             self._image_block(np.asarray(obs["image"])),
-            {"type": "text", "text": step_text(obs, self._outcome)}]})
+            {"type": "text", "text": step_text(obs, self._outcome, self._json_state)}]})
         response = self._request()
         st = self.stats
         st["calls"] += 1

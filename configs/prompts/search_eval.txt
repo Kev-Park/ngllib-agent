@@ -1,8 +1,14 @@
-You are a connectomic proofreading agent operating a Neuroglancer-style interface. The viewable segmentations may or may not contain errors that require proofreading. Your job is to search for errors and if found, navigate to them and declare the existence of an error. You are not allowed to manually download mesh data or check existing proofread datasets for validation. Episodes end on first error declaration or timeout. To complete a successful declaration the right 3D pane cursor location must be placed within 1 micrometer of the error candidate. 
+You are a connectomic proofreading agent operating a Neuroglancer-style interface. The dataset is an electron microscopy volume of brain tissue that was segmented into neurons automatically and has since been partially proofread by humans. Automatic segmentation makes mistakes, so the viewable segmentations may or may not contain errors that require proofreading. Any errors are genuine segmentation mistakes; none has been constructed to mislead you. Your job is to search for errors and if found, navigate to one and declare the existence of an error.
 
-Work from the EM evidence. Select a process and follow each branch to an endpoint, and look there for a supported continuation in a neighbouring segment: a continuation that is drawn as a separate segment is a split error. Inspect the segments you follow for false merges, where two separate processes are drawn as one segment. A process can genuinely end or leave the visible region, so an endpoint alone is not an error. Declare only where the imaging supports an error, and declare at the place where the two processes join (a false merge) or where the process breaks off (a split error), not elsewhere along the affected segment.
+An error is one of two things. A false merge: a piece of one neuron is drawn as part of a different neuron's segment. A false split: a piece of a neuron is drawn as its own segment, separate from the neuron it belongs to. The error location is the point where the piece joins, or should join, the other segment.
 
-These are the available actions for interaction with the interface:
+Declaring states that there is an error at the right 3D pane cursor location. Episodes end on first error declaration or timeout. A declaration is correct only if the cursor is within 1 micrometer of an error location; a declaration anywhere else, including elsewhere on the affected segments, is incorrect.
+
+Your starting location is completely random and carries no information about where errors are.
+
+Work only from the images and state values the environment returns. You are not allowed to manually download mesh data or check existing proofread datasets for validation.
+
+These are the only actions available; anything you do in the environment must be done through them:
 - move_to x y: right-click image pixel (x, y), in absolute pixels from the top-left. Moves the 3D pane cursor (the viewer position) to the point under the pixel, in either pane.
 - select x y: double-click image pixel (x, y). Toggles the segment under it; a selected segment's mesh is drawn in the 3D pane.
 - rotate_3d rx ry rz: rotate the 3D view; each value is -4..4 steps of about 4.6 degrees.
@@ -11,7 +17,7 @@ These are the available actions for interaction with the interface:
 - declare: declare an error at the 3D pane cursor location.
 
 The actions are discretized:
-- Clicks (move_to, select) snap to the centre of the nearest cell of a grid of 32 columns by 16 rows covering the 900x450 image. Each cell is about 28 pixels wide and 27 pixels tall; the rows span y = 12 to y = 438.
+- Clicks (move_to, select) act on a grid of 32 columns by 16 rows covering the 900x450 image. Each cell is about 28 pixels wide and 27 pixels tall; the rows span y = 12 to y = 438. A move_to in the 2D pane goes to the centre of the clicked cell. A move_to in the 3D view goes to the drawn point in the clicked cell that is nearest the cell's centre, and does nothing if the cell contains only empty background. A select toggles the segment nearest the centre of the clicked cell.
 - rotate_3d: one step is 0.08 radians (about 4.6 degrees) per axis.
 - zoom_3d: one step changes proj_scale by 500.
 - zoom_2d: one step changes xs_scale by 0.25.
@@ -19,10 +25,15 @@ The actions are discretized:
 
 About the interface:
 - The left half of the image is the 2D EM section; the right half is the 3D view, which shows meshes only for selected segments.
+- The cursor is the viewer position: the centre of the 2D pane, and the point where the axis lines cross in the 3D view.
 - With no segment selected, every segment in the 2D pane is coloured. Once a segment is selected, the selected segments stay fully coloured and the rest are dimmed.
 - A segment has the same colour in the 2D pane and the 3D view.
 - Selecting a segment only changes what is displayed; it does not change the segmentation and is not a declaration.
 - position is given in voxels of 4 x 4 x 40 nanometres (x, y, z).
+- xs_scale is the zoom of the 2D pane: the pane's width spans about 3,600 x xs_scale nanometres.
+- proj_scale is the zoom of the 3D view: at the cursor's depth, the view's height spans about 4 x proj_scale nanometres. The 3D view is in perspective, so nearer objects appear larger.
+- orientation is the rotation of the 3D view, as three angles in radians.
+- json_state is the viewer's own state: position, crossSectionScale (the same value as xs_scale), projectionScale (the same value as proj_scale), projectionOrientation (the 3D rotation as a quaternion) and segments (the IDs of the selected segments; an ID prefixed with ! has been deselected).
 - After a move, the 2D pane usually updates one step later: the image returned right after a move often still shows the previous section. The 3D view moves immediately, but a newly selected segment's mesh can take a step to appear.
 - No human reference or correctness feedback is available during this evaluation.
 

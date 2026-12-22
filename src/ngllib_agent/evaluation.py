@@ -30,13 +30,13 @@ def rollout(env, policy, start, max_steps, seed):
                                             "task_info": task_info})
     initial = info["json_state"]["position"]
     if hasattr(policy, "reset"):       # policies with per-episode memory (VLMPolicy)
-        policy.reset(start)
+        policy.reset(start, info)
     trace = []
     for _ in range(max_steps):
         action = policy.act(obs)
         obs, reward, terminated, truncated, info = env.step(action)
         if hasattr(policy, "observe"):   # policies that are shown the step's outcome (VLMPolicy)
-            policy.observe(reward, terminated, truncated)
+            policy.observe(reward, terminated, truncated, info)
         trace.append(dict(action=np.asarray(action).tolist(), reward=float(reward),
                           position=list(info["json_state"]["position"]),
                           terminated=bool(terminated), truncated=bool(truncated)))

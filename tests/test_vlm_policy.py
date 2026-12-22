@@ -156,3 +156,18 @@ def test_reasoning_asks_for_thinking_summaries_and_logs_them(tmp_path):
     c2 = FakeClient([("end_turn", "declare")])
     VLMPolicy(SPEC, PROMPT, client=c2).act(obs())
     assert "thinking" not in c2.requests[0]                 # off by default: request unchanged
+
+
+def test_json_state_is_passed_on_but_task_info_never_is():
+    info = {"json_state": {"position": [1.0, 2.0, 3.123456], "segments": ["720575940600000001"], "crossSectionScale": 1.0},
+            "task_info": {"nearest_target_um": 7.4}}
+    c = FakeClient([("end_turn", "zoom_2d 1"), ("end_turn", "declare")])
+    p = VLMPolicy(SPEC, PROMPT, client=c)
+    p.reset({"id": "main-00000"}, info)
+    p.act(obs()); p.observe(0.0, False, False, info)
+    p.act(obs())
+    for req in c.requests:
+        text = req["messages"][-1]["content"][1]["text"]
+        assert 'json_state: {"crossSectionScale": 1.0, "position": [1.0, 2.0, 3.1235], "segments": ["720575940600000001"]}' in text
+        assert "nearest_target" not in text and "task_info" not in text
+    assert "json_state" not in step_text(obs(), None)               # absent when the env gives none
