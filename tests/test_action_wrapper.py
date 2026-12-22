@@ -182,9 +182,58 @@ def test_a_four_verb_spec_cannot_emit_xs_zoom():
         decode([4, 0, 4, 4, 4, 6], spec)
 
 
-def test_verbs_must_be_3_to_6():
+def test_verbs_must_be_3_to_7():
     with pytest.raises(ValueError):
-        ActionSpec(verbs=7)
+        ActionSpec(verbs=8)
+    with pytest.raises(ValueError):
+        ActionSpec(verbs=2)
+
+
+def test_scroll_verb_decodes_to_wheel_actions_over_the_clicked_pane():
+    spec = ActionSpec(verbs=7)
+    up = decode([6, 37, 4, 4, 4, 7], spec)                   # +3 notches
+    assert up["action_type"] == 4 and up["wheel_repeat"] == 3
+    assert tuple(up["mouse_xy"]) == pytest.approx(cell_to_pixel(37, spec))
+    down = decode([6, 37, 4, 4, 4, 0], spec)                 # -4 notches
+    assert down["action_type"] == 5 and down["wheel_repeat"] == 4
+    still = decode([6, 37, 4, 4, 4, 4], spec)                # zero notches: a no-op state edit
+    assert still["action_type"] == 3 and "wheel_repeat" not in still
+    assert not up["delta_pos"].any() and not up["delta_proj_scale"].any()
+    assert decode([5, 0, 4, 4, 4, 4], spec)["declare"] == 1  # declare keeps its index with 7 verbs
+    with pytest.raises(ValueError):
+        decode([6, 0, 4, 4, 4, 7], ActionSpec(verbs=6))      # no scroll in the 6-verb space
+
+
+def test_wrapper_delivers_n_notches_as_n_wheel_steps_in_one_policy_step():
+    import gymnasium as gym
+    from gymnasium import spaces
+
+    from ngllib_agent.wrappers import MultiDiscreteActionWrapper
+
+    class _Stub(gym.Env):
+        orientation = "euler"
+
+        def __init__(self):
+            self.observation_space = spaces.Box(-1.0, 1.0, shape=(1,))
+            self.action_space = spaces.Dict({})
+            self.seen = []
+
+        def reset(self, *a, **k):
+            return None, {}
+
+        def step(self, a):
+            self.seen.append(dict(a))
+            return len(self.seen), 0.5, False, len(self.seen) == 5, {}
+
+    stub = _Stub()
+    w = MultiDiscreteActionWrapper(stub, ActionSpec(verbs=7))
+    obs, reward, term, trunc, _ = w.step([6, 0, 4, 4, 4, 7])                 # scroll +3
+    assert len(stub.seen) == 3 and all(a["action_type"] == 4 and "wheel_repeat" not in a for a in stub.seen)
+    assert obs == 3 and reward == pytest.approx(1.5) and not trunc
+    w.step([0, 0, 4, 4, 4, 4])                                                 # any other verb: one env step
+    assert len(stub.seen) == 4
+    _, _, _, trunc, _ = w.step([6, 0, 4, 4, 4, 8])                             # scroll +4 stops when the env ends
+    assert len(stub.seen) == 5 and trunc
 
 
 def test_split_click_heads_layout_and_decode():

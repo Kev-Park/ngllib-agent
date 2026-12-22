@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-steps", type=int, default=100)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--scroll", action="store_true", help="also use the scroll verb (action.verbs: 7)")
     args = ap.parse_args()
 
     import os
@@ -45,6 +46,7 @@ def main():
     cfg["env"].update(left_pane=True, right_pane=True, image_size=None, capture_scale=0.5,
                       max_episode_steps=args.max_steps, reset_ahead=False, stagger_first_episode=False)
     cfg.setdefault("reward", {})["declare_terminates"] = True
+    cfg["action"]["verbs"] = 7 if args.scroll else 6
 
     from ngllib.simulator.pane2d import CSS_PANE, PANEL_CX_CLICK, PANEL_CY_CLICK
     from ngllib_agent.env_build import action_spec_from_config, build_env
@@ -58,6 +60,8 @@ def main():
     ren = env.unwrapped._renderer
     cells = [(c, *cell_to_pixel(c, spec)) for c in range(spec.num_cells)]
     r0, z0 = spec.rotation_bins_per_axis // 2, spec.zoom_bins // 2
+    centre_2d = min((t for t in cells if t[1] < CSS_PANE),
+                    key=lambda t: (t[1] - PANEL_CX_CLICK) ** 2 + (t[2] - PANEL_CY_CLICK) ** 2)[0]
 
     def act(verb, cell=0, zoom=z0):
         return np.asarray([verb, cell, r0, r0, r0, zoom], dtype=np.int64)
@@ -75,7 +79,7 @@ def main():
         target = pts[index.nearest(p0)[1]]                    # the nearest scored edit point at the start
         d = dist(info["json_state"]["position"], target)
         rec = dict(id=s["id"], start_um=d / 1000, steps=0, reached_step=None, success=False, min_um=d / 1000,
-                   counts=dict(click2d=0, click3d=0, select=0, zoom=0, wait=0))
+                   counts=dict(click2d=0, click3d=0, select=0, zoom=0, wait=0, scroll=0))
         tried_select, stuck, wait = set(), 0, 0
         for step in range(1, args.max_steps + 1):
             st = ren._state
@@ -96,7 +100,14 @@ def main():
                 nd = dist(new, target)
                 if nd < best[0]:
                     best = (nd, c, kind)
-            if best[1] is not None and best[0] < d - 30.0:
+            if args.scroll:      # scrolling over the 2D pane changes z by n sections, nothing else
+                for n in (-4, -3, -2, -1, 1, 2, 3, 4):
+                    nd = dist([pos[0], pos[1], pos[2] + n], target)
+                    if nd < best[0]:
+                        best = (nd, n, "scroll")
+            if best[2] == "scroll" and best[0] < d - 30.0:
+                a, kind, stuck = act(6, centre_2d, zoom=z0 + best[1]), "scroll", 0
+            elif best[1] is not None and best[0] < d - 30.0:
                 a, kind, stuck = act(0, best[1]), best[2], 0
             elif wait > 0:                                    # a mesh just requested: give it a step to arrive
                 a, kind, wait = act(2), "wait", wait - 1

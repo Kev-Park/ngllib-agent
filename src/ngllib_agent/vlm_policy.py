@@ -41,7 +41,7 @@ from .wrappers.action import ActionSpec
 
 # action name -> (verb index in the MultiDiscrete action, number of integer arguments)
 VERBS = {"move_to": (0, 2), "rotate_3d": (1, 3), "zoom_3d": (2, 1), "select": (3, 2),
-         "zoom_2d": (4, 1), "declare": (5, 0)}
+         "zoom_2d": (4, 1), "declare": (5, 0), "scroll": (6, 3)}      # scroll needs action.verbs: 7
 
 # Image limits for coordinate-exact input (no server-side resize): Claude 4.7+
 HIGH_RES = (2576, 4784)   # max long edge px, max visual tokens (28 px each)
@@ -96,6 +96,9 @@ def to_multidiscrete(name: str, args: list[int], spec: ActionSpec, capture_scale
         out[2:5] = [signed(a, r) for a in args]
     elif name in ("zoom_3d", "zoom_2d"):
         out[5] = signed(args[0], z)
+    elif name == "scroll":          # wheel over the pane under (x, y); notches share the zoom slot
+        out[1] = pixel_to_cell(args[0], args[1], spec, capture_scale)
+        out[5] = signed(args[2], z)
     return np.asarray(out, dtype=np.int64)
 
 
@@ -141,8 +144,8 @@ class VLMPolicy:
                  capture_scale: float = 0.5, max_tokens: int = 64000, file_ttl_s: int = 86400,
                  log_path: str | None = None, frame_dir: str | None = None, reasoning: bool = False,
                  client: Any = None):
-        if spec.verbs != 6:
-            raise ValueError("VLMPolicy drives the 6-verb search action space (action.verbs: 6)")
+        if spec.verbs not in (6, 7):
+            raise ValueError("VLMPolicy drives the search action space (action.verbs: 6, or 7 with scroll)")
         if spec.split_click_heads:
             raise ValueError("VLMPolicy expects one shared click cell (split_click_heads: false)")
         if client is None:
@@ -232,6 +235,8 @@ class VLMPolicy:
             # the reply joins the conversation unchanged (thinking blocks included)
             self._messages.append({"role": "assistant", "content": response.content})
             action = parse_action(text)
+            if action is not None and VERBS[action[0]][0] >= self.spec.verbs:
+                action = None                     # a verb this action space does not have
             if action is None:
                 problem = "no_action"
         if action is None:

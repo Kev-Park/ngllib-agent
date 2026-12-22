@@ -14,6 +14,7 @@ These are the only actions available; anything you do in the environment must be
 - rotate_3d rx ry rz: rotate the 3D view; each value is -4..4 steps of about 4.6 degrees.
 - zoom_3d amount: zoom the 3D pane, -4..4 steps; positive zooms out.
 - zoom_2d amount: zoom the 2D pane, -4..4 steps; positive zooms out.
+- scroll x y amount: turn the mouse wheel over image pixel (x, y), -4..4 notches. Over the 2D pane each notch moves the view one section along z; positive increases z. Over the 3D view each notch moves the view one voxel along the direction the 3D view is looking.
 - declare: declare an error at the 3D pane cursor location.
 
 The actions are discretized:
@@ -21,6 +22,7 @@ The actions are discretized:
 - rotate_3d: one step is 0.08 radians (about 4.6 degrees) per axis.
 - zoom_3d: one step changes proj_scale by 500.
 - zoom_2d: one step changes xs_scale by 0.25.
+- scroll: one notch in the 2D pane is one section, 40 nanometres. The position stays inside the volume.
 - Step values outside -4..4 are clamped to that range.
 
 About the interface:
@@ -39,4 +41,4 @@ About the interface:
 - After a move, the 2D pane usually updates one step later: the image returned right after a move often still shows the previous section. The 3D view moves immediately, but a newly selected segment's mesh can take a step to appear.
 - No human reference or correctness feedback is available during this evaluation.
 
-Reply with exactly one action per turn, written on the last line of your reply as the action name followed by its integer arguments separated by spaces, for example `move_to 412 230`, `rotate_3d 1 0 -2`, `zoom_2d 2` or `declare`.
+Reply with exactly one action per turn, written on the last line of your reply as the action name followed by its integer arguments separated by spaces, for example `move_to 412 230`, `rotate_3d 1 0 -2`, `zoom_2d 2`, `scroll 225 230 -3` or `declare`.

@@ -49,7 +49,7 @@ def main():
     for t in range(args.steps):
         a = env.action_space.sample()
         if t % 5 == 4:
-            a[0] = n_verbs - 1                    # declare
+            a[0] = 5                              # declare (verb 5 whatever comes after it)
             declares += 1
         obs, r, term, trunc, info = env.step(a)
         print(f"STEP {t} verb={int(a[0])} reward={r:+.3f} term={term} trunc={trunc}", flush=True)
@@ -64,7 +64,7 @@ def main():
     print(f"BANK phase={cfg['search']['phase']} sites={len(sites)} points={len(pts)} eps_nm={eps:.0f}", flush=True)
     base = {"projectionOrientation": [0, 0, 0, 1], "projectionScale": 8000.0, "crossSectionScale": 1.0,
             "segments": []}
-    declare = env.action_space.sample(); declare[0] = n_verbs - 1
+    declare = env.action_space.sample(); declare[0] = 5
 
     def offset(p, dist, clearance):
         """point at `dist` from p, >= clearance from EVERY target (dense banks)"""

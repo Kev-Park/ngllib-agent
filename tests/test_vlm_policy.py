@@ -171,3 +171,13 @@ def test_json_state_is_passed_on_but_task_info_never_is():
         assert 'json_state: {"crossSectionScale": 1.0, "position": [1.0, 2.0, 3.1235], "segments": ["720575940600000001"]}' in text
         assert "nearest_target" not in text and "task_info" not in text
     assert "json_state" not in step_text(obs(), None)               # absent when the env gives none
+
+
+def test_scroll_needs_the_seven_verb_space():
+    spec7 = ActionSpec(verbs=7, grid_rows=16, grid_cols=32, pane_x0=0, pane_y0=23, pane_x1=1800, pane_y1=876)
+    assert parse_action("scroll 200 230 -3") == ("scroll", [200, 230, -3])
+    md = to_multidiscrete("scroll", [200, 230, -3], spec7, 0.5)
+    assert md[0] == 6 and md[5] == 1 and md[1] == pixel_to_cell(200, 230, spec7, 0.5)
+    assert VLMPolicy(spec7, PROMPT, client=FakeClient([("end_turn", "scroll 200 230 2")])).act(obs()).tolist()[0] == 6
+    p6 = VLMPolicy(SPEC, PROMPT, client=FakeClient([("end_turn", "scroll 200 230 2")]))
+    assert p6.act(obs()).tolist() == [2, 0, 4, 4, 4, 4] and p6.stats["invalid"] == 1   # not available: counted no-op

@@ -27,10 +27,13 @@ import numpy as np
 _NGL_RIGHT_CLICK = 1
 _NGL_DOUBLE_CLICK = 2
 _NGL_EDIT_STATE = 3
+_NGL_WHEEL_UP = 4      # +1 slice along the pane's view axis (z+1 in the 2D pane)
+_NGL_WHEEL_DOWN = 5
 
 
 @dataclass(frozen=True)
 class ActionSpec:
+    # 7 adds scroll (mouse wheel: steps the view slice by slice; ngllib wheel_up/wheel_down).
     # 3 = right_click / rotate / zoom (every checkpoint before 2026-09-10);
     # 4 adds double_click; 5 adds xs_zoom, the 2D pane's own zoom; 6 adds
     # declare (search task: an error is at the crosshair; no arguments). Part of the
@@ -71,8 +74,8 @@ class ActionSpec:
         return self.grid_rows * self.grid_cols
 
     def __post_init__(self) -> None:
-        if self.verbs not in (3, 4, 5, 6):
-            raise ValueError(f"verbs must be 3, 4, 5 or 6; got {self.verbs}")
+        if self.verbs not in (3, 4, 5, 6, 7):
+            raise ValueError(f"verbs must be 3-7; got {self.verbs}")
         if self.split_click_heads and self.verbs < 4:
             raise ValueError("split_click_heads needs the double_click verb (verbs >= 4)")
 
@@ -143,7 +146,19 @@ def decode(md_action, spec: ActionSpec, orient_dim: int = 3) -> dict[str, Any]:
     elif a_type == 4 and spec.verbs >= 5:  # xs_zoom: the 2D pane's own zoom
         act["action_type"] = _NGL_EDIT_STATE
         act["delta_xs_scale"][0] = _bin_to_signed(dzoom, spec.zoom_bins, spec.xs_zoom_step)
-    elif a_type == 5 and spec.verbs == 6:  # declare: "there is an error at the crosshair"
+    elif a_type == 6 and spec.verbs == 7:  # scroll: mouse wheel over the pane under the cell
+        # ngllib's wheel action has no magnitude (Neuroglancer reads only the wheel's sign):
+        # the signed bin gives the direction, and its size a repeat count the wrapper
+        # delivers as that many wheel actions in one policy step.
+        notches = int(_bin_to_signed(dzoom, spec.zoom_bins, 1))
+        if notches:
+            act["action_type"] = _NGL_WHEEL_UP if notches > 0 else _NGL_WHEEL_DOWN
+            x, y = cell_to_pixel(cell, spec)
+            act["mouse_xy"] = np.array([x, y], dtype=np.float32)
+            act["wheel_repeat"] = abs(notches)
+        else:                       # zero notches: nothing happens
+            act["action_type"] = _NGL_EDIT_STATE
+    elif a_type == 5 and spec.verbs >= 6:  # declare: "there is an error at the crosshair"
         # No viewer change (a zero state edit); the flag rides on the Dict action
         # to the task's reward/termination factories (search task, 2026-12-07).
         act["action_type"] = _NGL_EDIT_STATE
@@ -183,5 +198,16 @@ class MultiDiscreteActionWrapper:
 
             def action(self, action):
                 return decode(action, self._action_spec, orient_dim=3)
+
+            def step(self, action):
+                act = self.action(action)
+                repeat = int(act.pop("wheel_repeat", 1))
+                total = 0.0
+                for _ in range(repeat):      # a scroll of n notches = n wheel actions, one policy step
+                    obs, reward, terminated, truncated, info = self.env.step(act)
+                    total += float(reward)
+                    if terminated or truncated:
+                        break
+                return obs, total, terminated, truncated, info
 
         return _Impl(env, spec)

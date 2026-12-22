@@ -139,6 +139,7 @@ def cmd_run(args):
     if args.vlm:
         # a VLM reads the rendered frame itself: raw obs, both panes, one fixed capture size
         cfg["obs"] = {**cfg.get("obs", {}), "mode": "raw"}
+        cfg["action"]["verbs"] = args.vlm_verbs          # 7 = with the scroll verb
         cfg["env"].update(left_pane=True, right_pane=True, image_size=None, capture_scale=args.vlm_capture_scale)
     cfg["env"]["max_episode_steps"] = args.max_steps
     if args.terminate_on_declare:      # one-shot protocol: the first declare ends the episode
@@ -287,6 +288,8 @@ def main():
                    "needs ANTHROPIC_API_KEY), e.g. claude-opus-5-5")
     r.add_argument("--vlm-prompt", default="configs/prompts/search_eval.txt",
                    help="system prompt, sent verbatim (it lists the actions itself)")
+    r.add_argument("--vlm-verbs", type=int, default=7, choices=[6, 7],
+                   help="action space for the VLM: 7 = with scroll (mouse wheel), 6 = without")
     r.add_argument("--vlm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--vlm-capture-scale", type=float, default=0.5, help="frame size: 0.5 = 900x450, 1.0 = 1800x900")
     r.add_argument("--vlm-frames", help="directory for the frames sent to the model (PNG per step)")
