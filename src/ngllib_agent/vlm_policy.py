@@ -244,6 +244,7 @@ class VLMPolicy:
             self._log.write(json.dumps({"episode": self._episode, "step": self._step, "action": list(action),
                                         "md": md.tolist(), "problem": problem, "model": response.model,
                                         "stop_reason": response.stop_reason, "reply": text[-4000:],
+                                        "segments": (self._json_state or {}).get("segments"),   # selected when it acted
                                         "reasoning": " ".join(getattr(b, "thinking", "") or "" for b in response.content
                                                               if b.type == "thinking").strip()[-12000:],
                                         "output_tokens": int(getattr(response.usage, "output_tokens", 0) or 0)}) + "\n")
