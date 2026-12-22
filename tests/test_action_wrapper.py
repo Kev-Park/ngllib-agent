@@ -125,7 +125,7 @@ def test_three_verb_spec_matches_legacy_checkpoints():
         with pytest.raises(ValueError):
             decode([verb, 0, 4, 4, 4, 4], legacy)
     with pytest.raises(ValueError):
-        ActionSpec(verbs=7)      # 6 = + declare (search task, 2026-12-07)
+        ActionSpec(verbs=8)      # 6 = + declare (2026-12-07), 7 = + scroll (2026-12-22)
 
 
 def test_hierarchical_head_accepts_both_verb_counts():
